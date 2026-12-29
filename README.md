@@ -10,4 +10,6 @@ Bunch of collected information about what is found in cheap netgear smart switch
 | [firmware-comparison-gs105pe-vs-gs108e.md](firmware-comparison-gs105pe-vs-gs108e.md) | GS105PE and GS108E firmware compared |
 | [claude-analysis-2026-02-11.md](claude-analysis-2026-02-11.md) | Overview of the whole Plus family |
 | [resources.md](resources.md) | Links: teardowns, data sheets, security research, tools |
-| [firmware/](firmware/) | Collected firmware images and links |
+| [firmware/](firmware/) | Collected firmware images, and what is inside the GS110EMX's |
+| [docs/GS110EMX/](docs/GS110EMX/) | Netgear's data sheets, user manual and installation guide for the GS110EMX |
+| [photos/GS110EMX/](photos/GS110EMX/) | 46 photos of the GS110EMX circuit board |

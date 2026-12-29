@@ -206,7 +206,7 @@ For reference, the higher-end Realtek-based Pro switches do run OpenWrt:
 | CPU | 8051 MCU inside switch ASIC (or ARM on GS110EMX) | Dedicated MIPS or ARM SoC |
 | RAM | 192 KB internal (or external DDR on GS110EMX) | 64–128 MB DDR |
 | Flash | 64 KB – 4 MB SPI (16 MB on GS110EMX) | 8–32 MB SPI/NAND |
-| OS | Bare-metal / mask ROM RTOS (GS110EMX differs, probably Linux) | eCos or Linux |
+| OS | Bare-metal / mask ROM RTOS (GS110EMX differs: Linux 3.10.70) | eCos or Linux |
 | Web server | Custom proprietary | GoAhead or custom |
 | CLI/SSH | None | Yes |
 | SNMP | None | Yes |

@@ -1,13 +1,14 @@
 # GS110EMX
 
 The Netgear GS110EMX is a fanless 10-port "Plus" switch: eight 1 GbE copper ports and two 10GBASE-T multi-gigabit copper ports.
-Unlike the 8051-based Plus switches in this repository, it has a separate ARM management CPU with 128 MB of RAM and 16 MB of flash, and it can run Linux.
+Unlike the 8051-based Plus switches in this repository, it has a separate ARM management CPU with 128 MB of RAM and 16 MB of flash, and Netgear's own firmware is built on Linux.
 
 **At a glance**
 
 - **Inside:** Marvell 88F6811 (Armada 381) CPU, 88E6390X switch, two 88X3310P 10G PHYs, 128 MB DDR3L, 16 MB SPI NOR flash.[^dts-commit][^photos]
 - **Console:** populated 4-pin header `J1`, 3.3 V, 115200 8N1.[^tid][^owrt28090]
-- **Managed by:** a plain-HTTP web page and NSDP.[^sth][^lib-model] There is no SNMP agent.[^lib-model]
+- **Managed by:** a plain-HTTP web page and NSDP.[^sth][^lib-model] It does not offer SNMP.[^lib-model]
+- **Stock firmware:** Linux 3.10.70 and BusyBox, with one large program, Aricent ISS, doing the switching, web and NSDP work.[^analysis]
 - **Latest firmware:** 1.0.2.8. Netgear's support page marks the product end-of-life.[^support]
 - **Custom firmware:** two OpenWrt pull requests are open (checked 30 Dec 2026), and both report all ten ports working.[^owrt27213][^owrt28090]
 
@@ -19,6 +20,7 @@ Facts in the tables have a **Basis** column, or a line under the table that says
 |---|---|
 | Netgear | Stated in a Netgear document |
 | Measured | Measured on this repository owner's own switches, or read off photos of his board |
+| Firmware file | Read out of Netgear's firmware images in this repository, without running them |
 | Third party | Reported by someone else, not checked here |
 | Inferred | Our conclusion, with the reasoning given |
 
@@ -29,10 +31,10 @@ The measured units ran firmware 1.0.2.8 unless a row says otherwise.
 | Document | Edition | Link |
 |---|---|---|
 | Product support page | — | [netgear.com][support-page] |
-| Data sheet | `DS-GS110EMX/GS110MX -30Jun22`[^ds2022] | [PDF][ds-new] |
-| Data sheet, older | Copyright 2017[^ds2017] | [PDF][ds-old] |
-| User manual | 202-11810-05, November 2021[^um] | [PDF][um] |
-| Installation guide | November 2018[^ig] | [PDF][ig] |
+| Data sheet | `DS-GS110EMX/GS110MX -30Jun22`[^ds2022] | [Copy here](docs/GS110EMX/GS110EMX_GS110MX_DS_2022-06-30.pdf) · [Netgear][ds-new] |
+| Data sheet, older | Copyright 2017[^ds2017] | [Copy here](docs/GS110EMX/GS110EMX_GS110MX_DS_2017.pdf) · [Netgear][ds-old] |
+| User manual | 202-11810-05, November 2021[^um] | [Copy here](docs/GS110EMX/GS110EMX_UM_EN.pdf) · [Netgear][um] |
+| Installation guide | November 2018[^ig] | [Copy here](docs/GS110EMX/GS110EMX_IG_EN.pdf) · [Netgear][ig] |
 
 We found no separate hardware installation guide. The mounting instructions and technical specifications are appendices of the user manual.[^um]
 
@@ -63,7 +65,19 @@ We found no separate hardware installation guide. The mounting instructions and 
 
 ### Chips
 
-The board photos show one of the repository owner's switches and were taken on 30 Dec 2026. Its newest readable date code is `2203`, which we read as week 3 of 2022.
+The board photos show one of the repository owner's switches and were taken on 30 Dec 2026. Its newest readable date code is `2203`, which we read as week 3 of 2022. All 46 photos are in [photos/GS110EMX](photos/GS110EMX/), and these are the most useful:
+
+| Shows | Photo |
+|---|---|
+| Top of the board, left and middle | [42](photos/GS110EMX/42_2026-12-30_073402.jpg), [46](photos/GS110EMX/46_2026-12-30_073430.jpg) |
+| Top of the board, middle and right | [44](photos/GS110EMX/44_2026-12-30_073413.jpg) |
+| Underside | [32](photos/GS110EMX/32_2026-12-30_073215.jpg), [36](photos/GS110EMX/36_2026-12-30_073239.jpg), [38](photos/GS110EMX/38_2026-12-30_073256.jpg) |
+| Switch chip `U3` | [04](photos/GS110EMX/04_2026-12-30_072842.jpg) |
+| Main flash `U5` | [05](photos/GS110EMX/05_2026-12-30_072849.jpg) |
+| RAM `U7` | [08](photos/GS110EMX/08_2026-12-30_072906.jpg) |
+| CPU heatsink on `U4` | [19](photos/GS110EMX/19_2026-12-30_073034.jpg) |
+| 10G PHYs `U1`, `U2` and their flash | [02](photos/GS110EMX/02_2026-12-30_072815.jpg), [30](photos/GS110EMX/30_2026-12-30_073140.jpg) |
+| Serial header `J1` | [12](photos/GS110EMX/12_2026-12-30_072929.jpg), [16](photos/GS110EMX/16_2026-12-30_073016.jpg) |
 
 | Ref. | Marking on the photographed board | Role | Basis |
 |---|---|---|---|
@@ -78,10 +92,10 @@ The board photos show one of the repository owner's switches and were taken on 3
 | `U6` | AME `A9172M` | DDR termination regulator | Measured[^photos] |
 | `U21` | AME `A8827` | LDO regulator | Measured[^photos] |
 | `U8`, `U18` | `LVC125A` | Quad bus buffer | Measured[^photos] |
-| `T1`, `T2`, `T3` and one more | U&T `UTH40C01` | Transformers beside the 1G jacks | Measured[^photos] |
+| `T1`–`T4` | U&T `UTH40C01` | Transformers beside the 1G jacks | Measured[^photos] |
 | `TF1`, `TF2` | Delta `LFTC1401` | Transformers beside the 10G jacks | Measured[^photos] |
 
-Markings are as read from the photos. The roles of the power and logic parts come from TechInfoDepot's list for this model, which names the same parts.[^tid]
+Markings are as read from the photos. The board itself is marked `2976942602` on top, and `ASKPCB` with date code `2203` underneath. The roles of the power and logic parts come from TechInfoDepot's list for this model, which names the same parts.[^tid]
 
 **The two small flash chips are not the main flash.** Each sits next to one 88X3310P, so we infer that they hold the PHYs' own firmware. Earlier notes in this repository gave "2× 256 KB SPI" as the switch's flash size, which missed `U5`.
 
@@ -99,6 +113,8 @@ Markings are as read from the photos. The roles of the power and logic parts com
 
 Mainline Linux describes the port 9 and 10 links as XAUI.[^dts] Both OpenWrt pull requests use RXAUI instead, and one says the PHYs "are strapped for RXAUI, not XAUI as in the upstream DTS".[^owrt27213]
 
+On the board, `U1` sits beside `TF1` and jack `J2`, and `U2` beside `TF2` and jack `J3`.[^photos] `J2` is the 10G jack nearer the 1G ports. We have not matched either one to a port number or an MDIO address.
+
 The CPU sees traffic only through its 1 Gbit/s link. Port-to-port traffic stays inside the 88E6390X, so we infer that software routing would be limited to 1 Gbit/s while switching would not.
 
 ### Serial console
@@ -112,13 +128,15 @@ The CPU sees traffic only through its 1 Gbit/s link. Port-to-port traffic stays 
 | 3 | RX |
 | 4 | GND |
 
-Settings: 3.3 V TTL, 115200 baud, 8N1.[^tid] The pinout is third party, and both OpenWrt pull requests give the same one.[^owrt27213][^owrt28090] They do not say whether TX is named from the switch's side, so swap the two wires if nothing appears.
+Settings: 3.3 V TTL, 115200 baud, 8N1.[^tid] The stock firmware uses the same speed on `ttyS0`.[^analysis] The pinout is third party, and both OpenWrt pull requests give the same one.[^owrt27213][^owrt28090] They do not say whether TX is named from the switch's side, so swap the two wires if nothing appears.
 
 Any key interrupts U-Boot at power-on.[^owrt27213]
 
+**The stock firmware starts a shell on this header with no login.** Its `inittab` runs `/bin/sh` on `ttyS0`, and the `root` account has an empty password.[^analysis] That is read from the firmware file and has not been tried on a switch.
+
 ## Flash layout
 
-The 16 MB main flash is divided like this in mainline Linux, and the newer OpenWrt pull request uses the same map.[^dts][^owrt28090]
+The 16 MB main flash is divided like this in mainline Linux, and the newer OpenWrt pull request uses the same map.[^dts][^owrt28090] Netgear's own firmware passes the same sizes and names to its kernel.[^analysis]
 
 | Offset | Size | Name | Contents |
 |---|---|---|---|
@@ -126,10 +144,10 @@ The 16 MB main flash is divided like this in mainline Linux, and the newer OpenW
 | `0x100000` | 64 KB | `env` | U-Boot environment, including the MAC address as `ethaddr` |
 | `0x110000` | 64 KB | `rsv` | — |
 | `0x120000` | 9 MB | `image0` | Firmware image, header included |
-| `0xa20000` | 3 MB | `config` | JFFS2 |
-| `0xd20000` | 2.875 MB | `debug` | JFFS2 |
+| `0xa20000` | 3 MB | `config` | JFFS2, mounted on `/config`: the switch's settings |
+| `0xd20000` | 2.875 MB | `debug` | JFFS2, mounted on `/tmp/debug` |
 
-Basis: third party. The `ethaddr`, JFFS2 and `image0` contents come from the OpenWrt work.[^owrt27213]
+Basis: the layout, the JFFS2 mounts and `ethaddr` are in the firmware file.[^analysis] The rest of the contents come from the OpenWrt work.[^owrt27213]
 
 There is a single firmware slot. The stock firmware "recreates its config/debug partitions on first boot", so writing a stock image back to `0x120000` is enough to return to it.[^owrt27213]
 
@@ -137,21 +155,21 @@ There is a single firmware slot. The stock firmware "recreates its config/debug 
 
 ### Releases
 
-Netgear lists nine versions.[^support] Netgear's articles show only a "last updated" date, not a release date, so no dates are given here.
+Netgear lists nine versions.[^support] Every zip, unpacked image and release note is in [firmware/GS110EMX](firmware/GS110EMX/). Netgear gives no release dates, so the date here is when the image was built, from the timestamp inside it.
 
-| Version | What changed | Links |
-|---|---|---|
-| 1.0.2.8 | LLDP packets are dropped instead of forwarded | [Notes][n1028] · [Download][f1028] |
-| 1.0.2.7 | Supports a new CPU version; IGMP snooping now off by default | [Notes][n1027] · [Download][f1027] |
-| 1.0.2.3 | TFTP file transfer can be turned on or off, off by default; security fixes | [Notes][n1023] · [Download][f1023] |
-| 1.0.1.7 | Security fixes | [Notes][n1017] · [Download][f1017] |
-| 1.0.1.4 | Forced password change at first login; NSDP split into Discovery (on) and Management (off); loop-prevention and stored-password fixes; security fixes PSV-2018-0542 and PSV-2018-0612 | [Notes][n1014] · [Download][f1014] |
-| 1.0.0.9 | LACP fix for Windows Server 2016; admin cookie and malicious-packet reboot fixes | [Notes][n1009] · [Download][f1009] |
-| 1.0.0.7 | Static router port no longer erased on the IGMP page | [Notes][n1007] · [Download][f1007] |
-| 1.0.0.6 | Adds LACP; fixes discovery | [Notes][n1006] · [Download][f1006] |
-| 1.0.0.2 | First listed version | [Notes][n1002] · [Download][f1002] |
+| Version | Built | What changed | Files |
+|---|---|---|---|
+| 1.0.2.8 | 19 Jun 2023 | LLDP packets are dropped instead of forwarded | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.2.8.zip) · [Netgear notes][n1028] · [Netgear zip][f1028] |
+| 1.0.2.7 | 14 Nov 2022 | Supports a new CPU version; IGMP snooping now off by default | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.2.7.zip) · [Netgear notes][n1027] · [Netgear zip][f1027] |
+| 1.0.2.3 | 21 Jan 2022 | TFTP file transfer can be turned on or off, off by default; security fixes | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.2.3.zip) · [Netgear notes][n1023] · [Netgear zip][f1023] |
+| 1.0.1.7 | 18 Aug 2020 | Security fixes | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.1.7.zip) · [Netgear notes][n1017] · [Netgear zip][f1017] |
+| 1.0.1.4 | 16 Sep 2019 | Forced password change at first login; NSDP split into Discovery (on) and Management (off); loop-prevention and stored-password fixes; security fixes PSV-2018-0542 and PSV-2018-0612 | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.1.4.zip) · [Netgear notes][n1014] · [Netgear zip][f1014] |
+| 1.0.0.9 | 14 Jun 2018 | LACP fix for Windows Server 2016; admin cookie and malicious-packet reboot fixes | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.0.9.zip) · [Netgear notes][n1009] · [Netgear zip][f1009] |
+| 1.0.0.7 | 2 Feb 2018 | Static router port no longer erased on the IGMP page | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.0.7.zip) · [Netgear notes][n1007] · [Netgear zip][f1007] |
+| 1.0.0.6 | 11 Dec 2017 | Adds LACP; fixes discovery | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.0.6.zip) · [Netgear notes][n1006] · [Netgear zip][f1006] |
+| 1.0.0.2 | 8 Sep 2017 | First listed version | [Zip here](firmware/GS110EMX/GS110EMX_V1.0.0.2.zip) · [Netgear notes][n1002] · [Netgear zip][f1002] |
 
-Basis: Netgear, paraphrased from each version's release notes.
+Basis: the changes are Netgear's, paraphrased from each version's release notes. The build dates are from the firmware files, in UTC.
 
 **Going from below 1.0.1.4 to 1.0.1.4 or later resets the admin password to the default.**[^n1028]
 
@@ -159,7 +177,7 @@ Basis: Netgear, paraphrased from each version's release notes.
 
 ### Image format
 
-An upgrade file is a 64-byte Netgear header followed by a U-Boot FIT image. The header fields below are read from the code that builds OpenWrt's factory image.[^owrt28090]
+An upgrade file is a 64-byte Netgear header followed by a U-Boot FIT image. The header fields come from the code that builds OpenWrt's factory image,[^owrt28090] and all nine Netgear images match them, checksum included.[^analysis]
 
 | Offset | Size | Field |
 |---|---|---|
@@ -169,13 +187,25 @@ An upgrade file is a 64-byte Netgear header followed by a U-Boot FIT image. The 
 | 52 | 4 | Total length including the header, big-endian |
 | 56 | 8 | Version string |
 
-The CRC covers 64 zero bytes (the header's place) and then the rest of the file.[^owrt28090] No signature field is described. One author installed an image built this way through the stock web page, so we infer that the firmware does not check a signature.[^owrt27213]
+The CRC covers 64 zero bytes (the header's place) and then the rest of the file.[^owrt28090] The 1.0.2.8 image carries no signature.[^analysis] One author installed an image built this way through the stock web page, so we infer that the firmware does not check for one.[^owrt27213]
 
 ### What the stock firmware is
 
-Netgear does not name the operating system in any document we read. We infer that it is Linux, because the OpenWrt authors report that it uses a U-Boot FIT image, a device tree and JFFS2 partitions.[^owrt27213] The switch's own page list also includes `GPL.html`, which we have not read.[^lib-endpoints] That page or a boot log would settle it.
+**It is Linux.** We unpacked version 1.0.2.8 without running it:[^analysis]
 
-Its web pages live under `/iss/specific/`.[^lib-endpoints] We have not identified the software behind them.
+| Part | What it is |
+|---|---|
+| Kernel | Linux 3.10.70, built on 19 Jun 2023 with GCC 4.7.3 |
+| Userland | Buildroot 2014.05, uClibc 0.9.33.2 and BusyBox 1.21.1, unpacked into RAM at each boot |
+| Switch program | `/root/iss.exe`, 5.2 MB, "Aricent Intelligent Switch Solution" (ISS) |
+| Device tree | "Marvell Armada 382 Development Board" |
+| Likely manufacturer | Delta Networks, inferred from "Welcome to Delta-Network" in `/etc/issue` |
+
+Basis: firmware file. All nine images carry the same kernel version. The full findings and the commands are in [ANALYSIS.md](firmware/GS110EMX/ANALYSIS.md).
+
+`iss.exe` holds the web server, its pages, the NSDP code and the switching logic. If it exits, the start-up script reboots the switch. Its web pages include the full text of the GNU GPL version 2, at `/iss/specific/GPL.html`. We found no offer of source code in the program's text.
+
+**Code that is present is not always switched on.** The program also contains SNMP, Telnet and HTTPS code that Netgear's documents do not offer for this model. We have not checked whether any of it can be reached.
 
 ## Web interface
 
@@ -301,14 +331,14 @@ We suggest saving the whole 16 MB flash first. `env` holds the switch's MAC addr
 
 ## Open questions
 
-- **Stock operating system.** Open `/iss/specific/GPL.html` while logged in to the web page. If that says too little, capture a boot log on `J1`, which needs one reboot and writes nothing.
+- **Stock boot log.** Capture one on `J1`. It needs one reboot and writes nothing, and it would confirm that the console shell opens without a password.
+- **Hidden services.** Check from another machine whether TCP 22, 23 and 443 and UDP 161 answer. This only looks for an answer and logs in to nothing.
 - **U-Boot version and environment.** Run `version`, `printenv` and `sf probe 0` at the U-Boot prompt. All three only read.
 - **NSDP settings.** Compare **System > Management > Discovery and Management** on a switch that answers NSDP and one that does not. Look, but do not press Apply.
 - **CPU marking.** `U4` is under a glued heatsink. Do not remove it for this, because U-Boot's banner should name the chip.
 - **"New CPU version".** Compare `U4`'s revision, as U-Boot prints it, on an older and a newer switch.
-- **What is inside the firmware.** Unpack 1.0.2.8 and list its kernel, web server and libraries. This needs only the download.
-- **Source code.** We found no GPL release for this model, but the list on Netgear's site was cut off before the end when we read it.[^gpl] The switch's `GPL.html` page may say how to ask for it.
-- **Which PHY serves which jack**, and the full use of `rsv` and `debug`.
+- **Source code.** We found no GPL release for this model, but the list on Netgear's site was cut off before the end when we read it.[^gpl] The firmware's own GPL page carries only the licence text, as far as we found.
+- **Which of `J2` and `J3` is port 9**, and what `rsv` is for.
 
 <!-- links -->
 [support-page]: https://www.netgear.com/support/product/gs110emx
@@ -340,7 +370,8 @@ We suggest saving the whole 16 MB flash first. `env` holds the switch's MAC addr
 [p28090]: https://github.com/openwrt/openwrt/pull/28090
 
 <!-- footnotes -->
-[^photos]: Photos of one GS110EMX board, taken by the repository owner on 30 Dec 2026. Not published here.
+[^photos]: Photos of one GS110EMX board, taken by the repository owner on 30 Dec 2026: [photos/GS110EMX](photos/GS110EMX/). Camera and location data were removed, and some photos were cropped.
+[^analysis]: Read from the firmware images in this repository: [firmware/GS110EMX/ANALYSIS.md](firmware/GS110EMX/ANALYSIS.md).
 [^support]: Netgear, GS110EMX support page, read 30 Dec 2026. <https://www.netgear.com/support/product/gs110emx>
 [^ds2022]: Netgear, GS110EMX/GS110MX data sheet, `DS-GS110EMX/GS110MX -30Jun22`. <https://www.netgear.com/images/datasheet/switches/webmanagedswitches/gs110emx_gs110mx.pdf>
 [^ds2017]: Netgear, GS110EMX/GS110MX data sheet, copyright 2017. <https://www.netgear.com/images/datasheet/switches/GS110EMX_GS110MX_DS.pdf>

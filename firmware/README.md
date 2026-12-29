@@ -35,7 +35,19 @@ V1.5.0.4 also includes bootloader binaries (`GS105PE_loader_V1.4.0.5.bin` and `G
 
 ## GS110EMX - 8-Port Gigabit Ethernet Smart Managed Plus Switch with 2-Port 10G/Multi-Gig Uplinks
 
-Not stored here. All nine published versions are linked, with their release notes, in [gs110emx.md](../gs110emx.md#releases).
+All nine published firmware versions. The date is the build timestamp inside each image, because Netgear gives no release date. What each version changed is in [gs110emx.md](../gs110emx.md#releases), and [ANALYSIS.md](GS110EMX/ANALYSIS.md) covers what is inside.
+
+| Version | Built (UTC) | Size (image) | KB Article |
+|---------|------|-----------|------------|
+| V1.0.0.2 | 2017-09-08 | 5,527,504 | [KB 49342](https://kb.netgear.com/000049342) |
+| V1.0.0.6 | 2017-12-11 | 5,522,944 | [KB 53132](https://kb.netgear.com/000053132) |
+| V1.0.0.7 | 2018-02-02 | 5,463,424 | [KB 55589](https://kb.netgear.com/000055589) |
+| V1.0.0.9 | 2018-06-14 | 5,550,904 | [KB 59540](https://kb.netgear.com/000059540/GS110EMX-Firmware-Version-1-0-0-9) |
+| V1.0.1.4 | 2019-09-16 | 5,477,000 | [KB 61329](https://kb.netgear.com/000061329/GS110EMX-Firmware-Version-1-0-1-4) |
+| V1.0.1.7 | 2020-08-18 | 5,476,816 | [KB 62279](https://kb.netgear.com/000062279) |
+| V1.0.2.3 | 2022-01-21 | 5,478,264 | [KB 64717](https://kb.netgear.com/000064717/GS110EMX-Firmware-Version-1-0-2-3) |
+| V1.0.2.7 | 2022-11-14 | 5,479,376 | [KB 65546](https://kb.netgear.com/000065546/GS110EMX-Firmware-Version-1-0-2-7) |
+| V1.0.2.8 | 2023-06-19 | 5,474,072 | [KB 65940](https://kb.netgear.com/000065940) |
 
 ## Directory Structure
 
@@ -52,5 +64,11 @@ firmware/
 ├── GS108Ev3/
 │   ├── GS108Ev3_V2.06.24EN/
 │   └── GS108Ev3_V2.06.24EN.zip
+├── GS110EMX/
+│   ├── ANALYSIS.md                # What is inside V1.0.2.8
+│   ├── GS110EMX_V1.0.0.2/
+│   ├── GS110EMX_V1.0.0.2.zip
+│   ├── ...                         # (9 versions total)
+│   └── GS110EMX_V1.0.2.8.zip
 └── README.md
 ```

@@ -61,7 +61,7 @@ All values are big-endian.
 |--------|------|----------------------|
 | 0x00 | 32 | all zero |
 | 0x20 | 16 | model name `GS110EMX`, padded with zeros |
-| 0x30 | 4 | `0x5f08fae9`, probably a checksum (see below) |
+| 0x30 | 4 | `0x5f08fae9`, a checksum (see below) |
 | 0x34 | 4 | `0x00538718` = 5,474,072, the size of the whole file, header included |
 | 0x38 | 8 | firmware version `1.0.2.8`, padded with zeros |
 
@@ -69,14 +69,34 @@ The FIT starts at byte 64 (magic `d0 0d fe ed`). Its own size field is
 5,474,008, which is the file size less the 64-byte header, so nothing follows
 the FIT.
 
-The word at 0x30 was not decoded. It is not the CRC-32, inverted CRC-32,
-Adler-32 or 32-bit byte sum of the FIT, nor the CRC-32 of the whole file with
-that field set to zero. It changes from version to version, so it is most
-likely a checksum of some other kind or range.
+The word at 0x30 is a CRC-32 (the zlib polynomial) without the usual final
+inversion. It covers the whole file with all 64 header bytes read as zero. In
+Python, with `d` holding the file:
 
-V1.0.0.2, V1.0.0.9, V1.0.2.3 and V1.0.2.7 were checked the same way. They use
-the same header layout, and each FIT describes the kernel as
-`Kernel-3.10.70`.
+```python
+(~zlib.crc32(bytes(64) + d[64:])) & 0xffffffff
+```
+
+All nine versions in this folder were checked. Each has this header layout, a
+length field equal to its file size and a matching checksum, and each FIT
+describes its kernel as `Kernel-3.10.70`.
+
+## Build dates
+
+| Version | FIT timestamp (UTC) |
+|---------|---------------------|
+| 1.0.0.2 | 2017-09-08 04:23:55 |
+| 1.0.0.6 | 2017-12-11 06:52:18 |
+| 1.0.0.7 | 2018-02-02 07:27:10 |
+| 1.0.0.9 | 2018-06-14 08:12:43 |
+| 1.0.1.4 | 2019-09-16 03:43:06 |
+| 1.0.1.7 | 2020-08-18 02:09:52 |
+| 1.0.2.3 | 2022-01-21 02:50:58 |
+| 1.0.2.7 | 2022-11-14 08:15:13 |
+| 1.0.2.8 | 2023-06-19 03:25:53 |
+
+Each is within a minute of the build time in that version's kernel banner,
+which is given in China Standard Time (UTC+08:00).
 
 ## The FIT
 
@@ -179,7 +199,9 @@ filesystem. All three are built into `/root/iss.exe`:
 - **SNMP**: Aricent's SNMP agent, also in `iss.exe`, with an AgentX
   sub-agent ("Aricent Agentx SubAgent") that can be used instead of the agent.
   Hundreds of SNMP strings and ISS MIB object names (`issL2FilterTable`,
-  `dot1qFuture…`) are present.
+  `dot1qFuture…`) are present. This shows that the code is there, not that the
+  switch answers SNMP: NETGEAR does not offer it for this model, and nothing
+  here was tested on a switch.
 - **NSDP**: an ISS module named `fsnsdp` (task name `NSDPM`) in the same
   program, with functions such as `NsdpProcessGetRequest` and
   `NsdpProcessSetRequest`. The web page "Discovery and Management" turns "NSDP
