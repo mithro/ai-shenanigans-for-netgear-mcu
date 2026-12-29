@@ -1,5 +1,7 @@
 # Inside Netgear's cheap managed switches
 
+> **Correction, 30 Dec 2026.** Some statements below do not hold for the GS110EMX. Its main flash is 16 MB, and the two 256 KB chips sit beside the 10G PHYs. It has a general-purpose ARM CPU, and Linux and OpenWrt have been run on it. See [gs110emx.md](gs110emx.md).
+
 **Netgear's low-end "Plus" and "Smart Managed Plus" switches run proprietary bare-metal firmware on a tiny 8051 microcontroller embedded inside the switch ASIC itself — not Linux, not eCos, and not any recognizable RTOS.** This makes them fundamentally different from the higher-end "Smart Managed Pro" models (GS108T, GS308T) that run eCos or Linux on dedicated MIPS/ARM CPUs with 64–128 MB of RAM. The Plus switches have as little as **64 KB of external SPI flash** and no general-purpose CPU at all, which means custom firmware like OpenWrt is structurally impossible on these devices. Netgear itself has acknowledged these hardware constraints, stating it **"cannot fix"** certain security vulnerabilities because the SoC lacks sufficient CPU power and memory for HTTPS.
 
 ---
@@ -25,7 +27,7 @@ The Plus switch lineup spans roughly four generations of silicon, but they all s
 | GS116E v2 | Broadcom (BCM531xx) | Integrated 8051 | SPI flash | — |
 | GS308E v4 | Realtek RTL8370N | Integrated 8051 | 4 MB (W25Q32) | — |
 | GSS108E | Realtek RTL8370 | Integrated 8051 | SPI flash | — |
-| GS110EMX | Marvell 88E6390X | Marvell 88F6811 (ARM) | 2× 256 KB SPI | — |
+| GS110EMX | Marvell 88E6390X | Marvell 88F6811 (ARM) | 16 MB (MX25L12835F) | — |
 | GS305EP/GS308EP | Unknown (likely Realtek) | Integrated MCU | SPI flash | Dedicated PSE IC |
 
 ---

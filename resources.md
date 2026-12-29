@@ -83,6 +83,8 @@ The successor chips replace the 8051 with an ARM Cortex-M7 and are designed to r
 
 ### Netgear Product Datasheets
 
+The GS110EMX's manuals and firmware releases are listed in [gs110emx.md](gs110emx.md#netgears-documents).
+
 - **GS110EMX / GS110MX datasheet (PDF):** [netgear.com — GS110EMX_GS110MX_DS.pdf](https://www.netgear.com/images/datasheet/switches/GS110EMX_GS110MX_DS.pdf)
 
 ---
@@ -167,9 +169,16 @@ Brings Plus switch monitoring (port traffic, PoE power draw, link status) into H
 
 ## OpenWrt — What Works and What Doesn't
 
-### Plus switches: No OpenWrt support (and likely never will be)
+### GS110EMX: Linux and OpenWrt run on it
 
-The Plus switches lack a general-purpose CPU, have insufficient RAM and flash, and run bare-metal 8051 firmware. OpenWrt cannot run on these devices. The OpenWrt forum thread on the GS308E v4 (linked above) documents this limitation.
+The GS110EMX is the only Plus switch we know of that runs Linux. It has a separate ARM CPU, 128 MB of RAM and 16 MB of flash. See [gs110emx.md](gs110emx.md#running-linux-on-it).
+
+- **Mainline Linux device tree (5.16):** [armada-381-netgear-gs110emx.dts](https://github.com/torvalds/linux/blob/master/arch/arm/boot/dts/marvell/armada-381-netgear-gs110emx.dts)
+- **OpenWrt pull requests, both open on 30 Dec 2026:** [#27213](https://github.com/openwrt/openwrt/pull/27213) and [#28090](https://github.com/openwrt/openwrt/pull/28090)
+
+### 8051-based Plus switches: No OpenWrt support (and likely never will be)
+
+The 8051-based Plus switches lack a general-purpose CPU, have insufficient RAM and flash, and run bare-metal 8051 firmware. OpenWrt cannot run on these devices. The OpenWrt forum thread on the GS308E v4 (linked above) documents this limitation.
 
 ### Pro switches: OpenWrt support exists
 
@@ -196,11 +205,11 @@ For reference, the higher-end Realtek-based Pro switches do run OpenWrt:
 | Examples | GS105E, GS108E, GS108PE, GS305EP, GS308EP, GS110EMX | GS108T, GS308T, GS110TP |
 | CPU | 8051 MCU inside switch ASIC (or ARM on GS110EMX) | Dedicated MIPS or ARM SoC |
 | RAM | 192 KB internal (or external DDR on GS110EMX) | 64–128 MB DDR |
-| Flash | 64 KB – 4 MB SPI | 8–32 MB SPI/NAND |
-| OS | Bare-metal / mask ROM RTOS | eCos or Linux |
+| Flash | 64 KB – 4 MB SPI (16 MB on GS110EMX) | 8–32 MB SPI/NAND |
+| OS | Bare-metal / mask ROM RTOS (GS110EMX differs, probably Linux) | eCos or Linux |
 | Web server | Custom proprietary | GoAhead or custom |
 | CLI/SSH | None | Yes |
 | SNMP | None | Yes |
-| GPL sources | None published | Published |
-| OpenWrt | Impossible | Supported (some models) |
+| GPL sources | None found | Published |
+| OpenWrt | Impossible on the 8051 models; pull requests open for the GS110EMX | Supported (some models) |
 | HTTPS | Cannot support (hardware limitation) | Supported |

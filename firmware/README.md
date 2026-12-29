@@ -33,6 +33,10 @@ V1.5.0.4 also includes bootloader binaries (`GS105PE_loader_V1.4.0.5.bin` and `G
 |---------|------|-----------|------------|
 | V2.06.24EN | 2023-04-18 | 720,896 | [KB 65636](https://kb.netgear.com/000065636/GS108Ev3-Firmware-Version-2-06-24) |
 
+## GS110EMX - 8-Port Gigabit Ethernet Smart Managed Plus Switch with 2-Port 10G/Multi-Gig Uplinks
+
+Not stored here. All nine published versions are linked, with their release notes, in [gs110emx.md](../gs110emx.md#releases).
+
 ## Directory Structure
 
 ```
