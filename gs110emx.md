@@ -132,7 +132,7 @@ Settings: 3.3 V TTL, 115200 baud, 8N1.[^tid] The stock firmware uses the same sp
 
 Any key interrupts U-Boot at power-on.[^owrt27213]
 
-**The stock firmware starts a shell on this header with no login.** Its `inittab` runs `/bin/sh` on `ttyS0`, and the `root` account has an empty password.[^analysis] That is read from the firmware file and has not been tried on a switch.
+**Netgear's firmware has a way to a shell on this header.** At boot it prints "Press ctrl+c to cancel the auto-init...(1s)".[^analysis] From the start-up scripts we infer that pressing Ctrl+C in that second opens a shell with no password. Left alone, the switch program keeps running and that shell should never start. This has not been tried on a switch.
 
 ## Flash layout
 
@@ -203,9 +203,9 @@ The CRC covers 64 zero bytes (the header's place) and then the rest of the file.
 
 Basis: firmware file. All nine images carry the same kernel version. The full findings and the commands are in [ANALYSIS.md](firmware/GS110EMX/ANALYSIS.md).
 
-`iss.exe` holds the web server, its pages, the NSDP code and the switching logic. If it exits, the start-up script reboots the switch. Its web pages include the full text of the GNU GPL version 2, at `/iss/specific/GPL.html`. We found no offer of source code in the program's text.
+`iss.exe` holds the web server, its pages, the NSDP code and the switching logic. If it crashes, the start-up scripts save the crash dump to the `debug` partition and reboot. Its page `/iss/specific/GPL.html` is an incomplete copy of the GNU GPL version 2. Sections 1 to 12 are missing, including the one on source code, and we found no offer of source code elsewhere in the firmware.
 
-**Code that is present is not always switched on.** The program also contains SNMP, Telnet and HTTPS code that Netgear's documents do not offer for this model. We have not checked whether any of it can be reached.
+**Code that is present is not always switched on.** The program also contains SNMP and Telnet code, neither of which is mentioned in Netgear's manual or data sheets for this model. For HTTPS we found only settings and credits, not the encryption code itself. We have not checked whether any of it can be reached.
 
 ## Web interface
 
@@ -249,7 +249,7 @@ All four are measured.
 
 ## NSDP
 
-NSDP is Netgear's own discovery and management protocol on UDP ports 63321 and 63322.[^lib-nsdp] Netgear publishes no description of it.
+NSDP is Netgear's own discovery and management protocol on UDP ports 63321 and 63322.[^lib-nsdp][^analysis] Netgear publishes no description of it.
 
 - **Reads need no password.** They keep working even while writes are locked out.[^lib-auth]
 - **Writes use the "v2" scheme.** Read a 4-byte salt from tag `0x0017`, then send an 8-byte token in tag `0x001A` as the *first* item of the write.[^lib-auth]
@@ -293,6 +293,7 @@ CVE-2020-26921 names the same four models and fixed versions as PSV-2020-0305, s
 
 - **NSDP:** the manual says it is on by default.[^um] Since 1.0.1.4 only NSDP Discovery is on, and NSDP Management is off.[^n1014]
 - **IGMP snooping:** the manual says on by default.[^um] Since 1.0.2.7 it is off.[^n1027]
+- **Power input:** the manual's back-panel section says "12V, 12.5A", but its specifications table and the data sheet say 2.5 A.[^um][^ds2022]
 - **Loop prevention:** the manual's defaults table says enabled, but its instructions say the Disable button is selected by default.[^um]
 
 **A lead on [issue 21][i21].** Two of three switches on the same firmware do not answer NSDP. The 1.0.1.4 split gives a possible cause: a discovery or management setting that differs between them. That is inferred and unchecked.
@@ -331,13 +332,13 @@ We suggest saving the whole 16 MB flash first. `env` holds the switch's MAC addr
 
 ## Open questions
 
-- **Stock boot log.** Capture one on `J1`. It needs one reboot and writes nothing, and it would confirm that the console shell opens without a password.
+- **Stock boot log.** Capture one on `J1`. It needs one reboot and writes nothing, and a second boot with Ctrl+C pressed would show whether the shell opens.
 - **Hidden services.** Check from another machine whether TCP 22, 23 and 443 and UDP 161 answer. This only looks for an answer and logs in to nothing.
 - **U-Boot version and environment.** Run `version`, `printenv` and `sf probe 0` at the U-Boot prompt. All three only read.
 - **NSDP settings.** Compare **System > Management > Discovery and Management** on a switch that answers NSDP and one that does not. Look, but do not press Apply.
 - **CPU marking.** `U4` is under a glued heatsink. Do not remove it for this, because U-Boot's banner should name the chip.
 - **"New CPU version".** Compare `U4`'s revision, as U-Boot prints it, on an older and a newer switch.
-- **Source code.** We found no GPL release for this model, but the list on Netgear's site was cut off before the end when we read it.[^gpl] The firmware's own GPL page carries only the licence text, as far as we found.
+- **Source code.** We found no GPL release for this model, but the list on Netgear's site was cut off before the end when we read it.[^gpl] The firmware's own GPL page says nothing about how to get it.
 - **Which of `J2` and `J3` is port 9**, and what `rsv` is for.
 
 <!-- links -->

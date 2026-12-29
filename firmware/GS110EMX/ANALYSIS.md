@@ -22,7 +22,8 @@ The usual U-Boot and device-tree tools (`dumpimage`, `mkimage`, `dtc`,
 `fdtdump`) were not installed. The FIT and the device tree were therefore read
 with a short Python script that walks the flattened-device-tree structure
 block, prints every node and property, and writes each `data` property to a
-file.
+file. Those two scripts (`fit.py` and `dtb.py` below) are not in this
+repository.
 
 ## Commands
 
@@ -150,10 +151,17 @@ What it contains:
   `/config/issnvram.txt` and its backup against it.
 - `S55iss` sets up GPIOs 18 and 26–47 as inputs, brings `eth0` up in
   promiscuous mode, turns on core dumps to `/tmp/dump`, and runs
-  `cd /root && ./iss.exe`. When `iss.exe` exits, the script reboots the
-  switch.
-- `/etc/inittab` starts `/bin/sh` on the serial console `ttyS0`.
-  In `/etc/shadow`, the `root` and `default` accounts have an empty password
+  `cd /root && ./iss.exe`. When `iss.exe` stops, it runs
+  `/root/dumppackup`, which waits for a crash dump in `/tmp/dump` and packs it
+  into `/tmp/debug`. Only then does the script reboot the switch.
+- `/etc/inittab` runs the start-up scripts on the serial console `ttyS0` and
+  lists `/bin/sh` there after them, with no login. BusyBox starts that shell
+  only once the scripts have finished, and they normally do not finish,
+  because `iss.exe` keeps running. `/etc/init.d/rcS` first prints "Press
+  ctrl+c to cancel the auto-init...(1s)" and exits if it is pressed, which
+  should lead to the shell. That is our reading of the scripts and has not
+  been tried on a switch.
+- In `/etc/shadow`, the `root` and `default` accounts have an empty password
   field.
 - Many debugging and manufacturing tools are included, for example
   `tcpdump`, `iperf`, `netperf`/`netserver`, `memtester`, `flashbench`,
@@ -179,7 +187,7 @@ A device tree is present, as `fdt@1` in the FIT.
 
 The photos in `photos/GS110EMX/` show a Marvell 88E6390X switch chip, two
 Marvell 88X3310P 10G PHYs, Nanya DDR3 memory and a Macronix 25L12835F SPI
-flash. The device tree's "w25q128" is the generic name for this 16 MB part.
+flash. The device tree's "w25q128" is a Winbond part of the same 16 MB size.
 
 ## Web server, SNMP and NSDP
 
@@ -193,9 +201,10 @@ filesystem. All three are built into `/root/iss.exe`:
   program and served under `/iss/specific/*.html` (148 strings name such
   paths, for example `/iss/specific/httpdownload.html` for firmware upload).
   The program has HTTP and HTTPS settings (`issHttpStatus`,
-  `nvram:sslpem-server`). OpenSSL and OpenSSH credits appear in the program's
-  notices, so SSL support is built in. Many page names begin with `bcm_`,
-  although the hardware is Marvell.
+  `nvram:sslpem-server`), and OpenSSL and OpenSSH credits. We did not find the
+  TLS code itself: there are no `SSL_` or `X509` strings and no SSL library, so
+  HTTPS may not be built in. Many page names begin with `bcm_`, although the
+  hardware is Marvell.
 - **SNMP**: Aricent's SNMP agent, also in `iss.exe`, with an AgentX
   sub-agent ("Aricent Agentx SubAgent") that can be used instead of the agent.
   Hundreds of SNMP strings and ISS MIB object names (`issL2FilterTable`,
@@ -206,15 +215,19 @@ filesystem. All three are built into `/root/iss.exe`:
   program, with functions such as `NsdpProcessGetRequest` and
   `NsdpProcessSetRequest`. The web page "Discovery and Management" turns "NSDP
   Discovery" (for NETGEAR Insight and the Plus Utility) and "NSDP Management"
-  (for the Plus Utility) on and off. The UDP port numbers (63321–63324) do not
-  appear as plain 32-bit constants in the program, so the ports were not
-  confirmed by reading the file.
+  (for the Plus Utility) on and off. UDP ports 63322 and 63321 are in the
+  code, as 16-bit values in network byte order loaded at file offsets 0x2986C0
+  (63322) and 0x298F14 and 0x299654 (63321). The same search did not find
+  63323 or 63324.
 
 ## Licence and GPL text
 
-- The full **GNU General Public License, version 2** is inside `iss.exe` as a
-  web page, `/iss/specific/GPL.html` ("GNU GENERAL PUBLIC LICENSE / Version
-  2, June 1991"). The web menu links to it.
+- An incomplete copy of the **GNU General Public License, version 2** is inside
+  `iss.exe` as a web page, `/iss/specific/GPL.html`, and the web menu links to
+  it. It has the preamble, section 0 and the "How to Apply These Terms"
+  appendix. Sections 1 to 12 are missing, including section 3 on source code.
+- No written offer of source code was found in the kernel or the root
+  filesystem.
 - `iss.exe` also carries third-party notices: OpenSSH ("All copyrights listed
   at http://www.openssh.org apply"), OpenSSL / Eric A. Young and Tim J. Hudson
   (the usual export-law warning), a maths library from Sun Microsystems, and
