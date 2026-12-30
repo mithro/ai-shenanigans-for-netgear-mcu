@@ -1,4 +1,4 @@
-// NETGEAR GS105PE: Realtek RTL8367N with a 2 MB SPI flash.
+// NETGEAR GS105PE: Realtek RTL8367N with an SPI flash (2 MB here, the real size is not known).
 // The 8051 has separate address spaces; they appear on the system bus at:
 flash: Memory.MappedMemory @ sysbus 0x02000000
     size: 0x200000
