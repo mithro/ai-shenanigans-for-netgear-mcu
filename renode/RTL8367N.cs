@@ -461,7 +461,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Network.RTL8367N_Port port4, Network.RTL8367N_Port port5)
         {
             ports = new [] { port1, port2, port3, port4, port5 };
-            acl = new RTL8367N_Acl(registers, tables);
+            forwarding = new RTL8367N_Forwarding(registers, tables, () => this.GetMachine().ElapsedVirtualTime.TimeElapsed.TotalSeconds + skippedSeconds, LinkUp);
             Nic = new RTL8367N_Nic { Transmitted = SendFromCpu };
             for(var i = 0; i < ports.Length; i++)
             {
@@ -477,7 +477,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Array.Clear(phy, 0, phy.Length);
             seen.Clear();
             tables.Clear();
-            l2Entries.Clear();
+            forwarding.Reset();
             Nic.Reset();
             registers[ClockSelect] = 0x40;  // inferred: 62.5 MHz, as after the loader has run
             for(var p = 0; p < PhyCount; p++)
@@ -552,12 +552,16 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 if((value & 7) == L2Table)
                 {
-                    AccessL2(value >> 4, (value & 8) != 0);
+                    forwarding.AccessL2((value >> 4) & 7, (value & 8) != 0, (value >> 8) & 7);
                 }
                 else
                 {
                     AccessTable(value & 7, (value & 8) != 0);
                 }
+            }
+            else if(address == L2Flush)
+            {
+                forwarding.FlushL2(value & 0xff);
             }
             else if(IsPhyRegister(address))
             {
@@ -603,6 +607,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public RTL8367N_Nic Nic { get; }
 
+        // Number of L2 table entries, for tests and scripts
+        public int L2Count => forwarding.L2Count;
+
+        // Moves only the clock that ages addresses: minutes of virtual time take too long to simulate in a test
+        public void SkipAgeingTime(int seconds) => skippedSeconds += Math.Max(0, seconds);
+
         public long Size => 0x20000;
 
         private bool LinkUp(int port) => ports[port].LinkUp;
@@ -621,36 +631,28 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             return phy[p, r];
         }
 
-        // VLANs, spanning tree state, mirroring and address learning are not modelled
         private void ReceiveFromPort(int port, byte[] frame)
         {
-            var action = acl.Match(port, frame, out var aclMask);
-            this.Log(LogLevel.Noisy, "Port {0} received {1} bytes, ACL {2} {3:x2}", port + 1, frame.Length, action, aclMask);
-            if(action == RTL8367N_Acl.Forward.Trap)
-            {
-                SendToCpu(port, frame, true);
-                return;
-            }
-            var mask = aclMask;
-            if(action != RTL8367N_Acl.Forward.Redirect)
-            {
-                mask |= Lookup(frame) & registers[PortIsolation + port];
-            }
-            mask &= ~(1 << port);
-            SendToPorts(mask, frame);
-            if((mask & (1 << CpuPort)) != 0)
-            {
-                SendToCpu(port, frame, false);
-            }
+            Send(port, forwarding.Receive(port, frame));
         }
 
-        private void SendToPorts(int mask, byte[] frame)
+        private void SendFromCpu(byte[] frame)
         {
-            for(var i = 0; i < ports.Length; i++)
+            Send(CpuPort, forwarding.Transmit(frame));
+        }
+
+        private void Send(int from, List<RTL8367N_Forwarding.Output> outputs)
+        {
+            foreach(var output in outputs)
             {
-                if((mask & (1 << i)) != 0)
+                this.Log(LogLevel.Noisy, "Port {0} to {1}: {2} bytes{3}", from + 1, output.Port + 1, output.Frame.Length, output.Trapped ? ", trapped" : "");
+                if(output.Port == CpuPort)
                 {
-                    ports[i].Send(frame);
+                    SendToCpu(from, output.Frame, output.Trapped);
+                }
+                else
+                {
+                    ports[output.Port].Send(output.Frame);
                 }
             }
         }
@@ -666,90 +668,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 frame = frame.Take(12).Concat(tag).Concat(frame.Skip(12)).ToArray();
             }
             Nic.Receive(frame);
-        }
-
-        private void SendFromCpu(byte[] frame)
-        {
-            var mask = 0;
-            if(frame.Length >= 20 && frame[12] == 0x88 && frame[13] == 0x99 && frame[14] == 0x04)
-            {
-                mask = (frame[18] << 8) | frame[19];
-                frame = frame.Take(12).Concat(frame.Skip(20)).ToArray();
-                if((mask & 0x8000) != 0)    // the mask only limits the normal lookup
-                {
-                    mask &= Lookup(frame);
-                }
-            }
-            else
-            {
-                mask = Lookup(frame);
-            }
-            this.Log(LogLevel.Noisy, "8051 sent {0} bytes to ports {1:x2}", frame.Length, mask);
-            SendToPorts(mask, frame);
-        }
-
-        // Ports a frame goes to, from the L2 table or else the flooding masks
-        private int Lookup(byte[] frame)
-        {
-            var multicast = (frame[0] & 1) != 0;
-            var entry = l2Entries.Values.FirstOrDefault(x => IsAddress(x, frame));
-            if(entry != null)
-            {
-                return multicast ? entry[4] & 0xff : 1 << ((entry[4] >> 8) & 7);
-            }
-            if(!multicast)
-            {
-                return registers[FloodUnicast];
-            }
-            return registers[frame.Take(6).All(x => x == 0xff) ? FloodBroadcast : FloodMulticast];
-        }
-
-        // Words 0-2 hold the MAC address, last two bytes first
-        private static bool IsAddress(ushort[] entry, byte[] frame)
-        {
-            return Enumerable.Range(0, 3).All(i => entry[i] == ((frame[4 - 2 * i] << 8) | frame[5 - 2 * i]));
-        }
-
-        // L2 entries are found by MAC address (method 0) or by index (method 1).
-        // Word 4 is a port mask for multicast and has the port in bits 8-10 for unicast;
-        // word 5 bit 5 marks a static entry.  Layout inferred from the entries for the
-        // switch's own address (port 7) and for 01:00:5e:7f:ff:fa.
-        private void AccessL2(int method, bool write)
-        {
-            var words = registers.Skip(TableWriteData).Take(TableWords).ToArray();
-            var index = (int)registers[TableAddress];
-            if(method != 1 || write)
-            {
-                index = l2Entries.Where(x => x.Value.Take(3).SequenceEqual(words.Take(3))).Select(x => x.Key).DefaultIfEmpty(-1).First();
-            }
-            if(write)
-            {
-                if(index < 0 && l2Entries.Count >= L2Size)
-                {
-                    this.Log(LogLevel.Warning, "L2 table is full, entry dropped");
-                    registers[TableStatus] = 0;
-                    return;
-                }
-                if(index < 0)
-                {
-                    index = Enumerable.Range(0, L2Size).First(i => !l2Entries.ContainsKey(i));
-                }
-                l2Entries[index] = words;
-                if((words[5] & 0x20) == 0)
-                {
-                    l2Entries.Remove(index);
-                }
-                registers[TableStatus] = (ushort)(L2Hit | index);
-                return;
-            }
-            if(method > 1)
-            {
-                this.Log(LogLevel.Debug, "L2 table read method {0} is not modelled", method);
-                index = -1;
-            }
-            var found = l2Entries.TryGetValue(index, out var entry);
-            registers[TableStatus] = found ? (ushort)(L2Hit | index) : (ushort)0;
-            Array.Copy(entry ?? new ushort[TableWords], 0, registers, TableReadData, TableWords);
         }
 
         // Indirect PHY access: 0x2000 | phy << 5 | register
@@ -804,13 +722,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly ushort[,] phy = new ushort[PhyCount, 32];
         private readonly HashSet<ushort> seen = new HashSet<ushort>();
 
-        private readonly Dictionary<int, ushort[]> l2Entries = new Dictionary<int, ushort[]>();
         private readonly Network.RTL8367N_Port[] ports;
-        private readonly RTL8367N_Acl acl;
+        private readonly RTL8367N_Forwarding forwarding;
+        private double skippedSeconds;
 
-        private const int PhyCount = 5, TableWords = 10, CpuPort = 7, L2Table = 4, L2Size = 2048, L2Hit = 0x1000;
-        private const int FloodUnicast = 0x0890, FloodMulticast = 0x0891, FloodBroadcast = 0x0892, PortIsolation = 0x08a2;
-        private const int CpuControl = 0x121a, ChipReset = 0x1322, ClockSelect = 0x1336, PortStatus = 0x1352, TableStatus = 0x0502;
+        private const int PhyCount = 5, TableWords = 10, CpuPort = 7, L2Table = 4, L2Flush = 0x0a36;
+        private const int CpuControl = 0x121a, ChipReset = 0x1322, ClockSelect = 0x1336, PortStatus = 0x1352;
         private const ushort PortUp1000Full = 0x0096;   // negotiated, link, full duplex, 1000 Mbit/s
         private const int TableControl = 0x0500, TableAddress = 0x0501, TableWriteData = 0x0510, TableReadData = 0x0520;
         private const ushort PhyControl = 0x1f00, PhyStatus = 0x1f01, PhyAddress = 0x1f02, PhyWriteData = 0x1f03, PhyReadData = 0x1f04;
