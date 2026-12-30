@@ -23,8 +23,8 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
    link, DHCP, ARP, ping, NSDP discovery and the web login page.
 4. **GS105PE settings and firmware update**: done (`tests/gs105pe-settings.robot`):
    login, settings kept over a reboot, factory reset from the web page and with the
-   button, and TFTP updates between versions. Tested with V1.4.0.2, V1.5.0.5 and
-   V1.6.0.17. Not tested: the loader's own web page for updates, damaged update files.
+   button, and TFTP updates between versions. V1.6.0.17 is tested for all of these,
+   V1.4.0.2 for kept settings and an update, V1.5.0.5 for login and updates. Not tested: the loader's own web page for updates, damaged update files.
 5. **GS105PE hardware document**: registers, GPIOs, LEDs, reset button, PoE
    pass-through, flash, serial port. Mark each fact as seen in firmware, taken
    from a public source, or measured on hardware.

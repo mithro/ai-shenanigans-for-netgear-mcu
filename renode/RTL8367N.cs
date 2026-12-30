@@ -193,6 +193,10 @@ namespace Antmicro.Renode.Peripherals.CPU
             var command = isWrite ? sfr[FLASH_CMD] : sfr[FLASH_CMD_R];
             var address = (sfr[0xab] << 16) | (sfr[0xaa] << 8) | sfr[0xa9];
             this.Log(LogLevel.Noisy, "Flash command {0:x2} tconf {1:x2} address {2:x6}", command, tconf, address);
+            if((tconf & 0x10) == 0 && address >= flash.Size)
+            {
+                this.Log(LogLevel.Debug, "Flash address {0:x6} wraps to {1:x6}", address, Wrap(address));
+            }
             switch(command)
             {
             case 0x01:  // write status
@@ -226,7 +230,9 @@ namespace Antmicro.Renode.Peripherals.CPU
                 {
                     for(var i = 0; i < count && i < 4; i++)
                     {
-                        Program(address + i, (byte)(ReadFlash(address + i) & sfr[0xac + i]));
+                        // Programming wraps within a 256-byte page
+                        var target = (address & ~0xff) | ((address + i) & 0xff);
+                        Program(target, (byte)(ReadFlash(target) & sfr[0xac + i]));
                     }
                 }
                 break;
