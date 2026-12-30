@@ -276,6 +276,8 @@ The register number is 0x0800 plus the last address byte, except that 05-07, 09-
 port 5, the powered port, offers power by LLDP, the firmware repeats the offered
 value in its own LLDP frames (F, seen with V1.6.0.17). Only the setting of 0x080e has been
 seen to matter in a test; the operations 2 and 3 rest on the public source.
+The other registers start at 0 in the simulation, so it forwards such frames, for example
+pause frames (01:80:c2:00:00:01). Their real reset values are not known (I).
 
 Not known, and assumed in the simulation: the order of this and the ACL (this comes first), that such frames
 reach the 8051 in every port state and count for the storm limits, and that no address is learned from them (I).

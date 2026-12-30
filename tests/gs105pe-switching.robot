@@ -101,6 +101,10 @@ Port Becomes
     [Arguments]         ${port}  @{state}
     Wait Until Keyword Succeeds  10  0.2  Port Should Be  ${SWITCH_IP}  ${MAC}  ${port}  @{state}
 
+Set Switch Register
+    [Arguments]         ${register}  ${value}
+    Execute Command     sysbus.switchCore SetRegister ${register} ${value}
+
 Port Status Should Be
     [Arguments]         ${port}  ${expected}
     ${status}=          Execute Command  sysbus.switchCore GetRegister ${{0x1351 + int($port)}}
@@ -224,6 +228,23 @@ Should Give LLDP Frames To The 8051 Only
     Switch Should Accept Power  20
     # The neighbour bridge group addresses without a setting are forwarded
     Frame Should Reach  2  01:80:c2:00:00:21  1  3
+    # Operation 2 drops them.  The firmware does not use it: this checks the model against the public source
+    Set Switch Register  0x0821  0x0100
+    Frame Should Reach  2  01:80:c2:00:00:21
+
+Should Give LLDP Frames To The 8051 From Any VLAN
+    Boot And Log In
+    Set Up Two VLANs
+    # Port 5 gets the PVID setting of port 2: its frames are now in VLAN 20, which it is not a member of
+    ${ports12}=         Execute Command  sysbus.switchCore GetRegister 0x0700
+    ${port5}=           Execute Command  sysbus.switchCore GetRegister 0x0702
+    Set Switch Register  0x0702  ${{int($port5, 0) & 0xff00 | int($ports12, 0) >> 8}}
+    Offer Power         20
+    Switch Should Accept Power  20
+    # Without bit 1, "ignore VLANs", the frame is lost
+    Set Switch Register  0x080e  0x0081
+    Offer Power         15
+    Run Keyword And Expect Error  *  Switch Should Accept Power  15
 
 Should Disable A Port
     Boot And Log In

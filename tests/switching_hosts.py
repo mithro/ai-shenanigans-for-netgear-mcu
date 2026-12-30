@@ -157,14 +157,16 @@ class switching_hosts:
         key = [data[4] << 8 | data[5], data[2] << 8 | data[3], data[0] << 8 | data[1], 0x2000 | int(vlan)]
         command = lambda text: BuiltIn().run_keyword("Execute Command", f"sysbus.switchCore {text}")
         BuiltIn().run_keyword("Execute Command", "pause")
-        saved = [int(command(f"GetRegister {0x510 + i}"), 0) for i in range(4)]
+        # Command, status, key and result: the firmware may be between two of its own accesses
+        used = [0x500, 0x502, *range(0x510, 0x514), *range(0x520, 0x526)]
+        saved = [int(command(f"GetRegister {register}"), 0) for register in used]
         for i, word in enumerate(key):
             command(f"SetRegister {0x510 + i} {word}")
         command("Write 0x0500 0x0004 0")
         found = int(command("GetRegister 0x0502"), 0) & 0x1000
         words = [int(command(f"GetRegister {0x520 + i}"), 0) for i in range(6)]
-        for i, word in enumerate(saved):
-            command(f"SetRegister {0x510 + i} {word}")
+        for register, word in zip(used, saved):
+            command(f"SetRegister {register} {word}")
         BuiltIn().run_keyword("Start Emulation")
         return words if found else []
 
