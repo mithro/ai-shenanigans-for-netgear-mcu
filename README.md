@@ -123,7 +123,7 @@ What does not work yet:
 
 - Most of the pages behind the GS105PE login, and logging in on the GS108E, have not been tested.
 - The GS108Ev2 simulation stops when asked for the port status over NSDP.
-- VLANs and address learning work on the GS105PE, but have no effect on forwarding on the GS108E.
+- VLANs have no effect on forwarding on the GS108E.
 - Loop detection, IGMP snooping and priorities are missing.
 
 The simulation has not been compared with a real switch.
