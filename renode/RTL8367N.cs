@@ -380,6 +380,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Array.Clear(registers, 0, registers.Length);
             Array.Clear(phy, 0, phy.Length);
             seen.Clear();
+            tables.Clear();
             for(var p = 0; p < PhyCount; p++)
             {
                 phy[p, 0] = 0x1140;
@@ -398,6 +399,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 value = 0;
             }
+            else if(IsPhyRegister(address))
+            {
+                value = phy[(address >> 5) & 0x1f, address & 0x1f];
+            }
             if(seen.Add(address))
             {
                 this.Log(LogLevel.Debug, "First read of register {0:x4} = {1:x4} at {2:x6}", address, value, pc);
@@ -413,6 +418,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             if(address == PhyControl && (value & 1) != 0)
             {
                 AccessPhy((value & 2) != 0);
+            }
+            else if(address == TableControl)
+            {
+                AccessTable(value & 7, (value & 8) != 0);
+            }
+            else if(IsPhyRegister(address))
+            {
+                phy[(address >> 5) & 0x1f, address & 0x1f] = value;
             }
         }
 
@@ -450,11 +463,38 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
+        // The firmware also reads PHY registers directly at 0x2000 | phy << 5 | register
+        private static bool IsPhyRegister(ushort address) => address >= 0x2000 && address < 0x2000 + PhyCount * 0x20;
+
+        // Tables: 1 = ACL rules, 2 = ACL actions, 3 = 4K VLANs, 4 = L2.
+        // The L2 table is indexed only; hash lookup by MAC address is not modelled.
+        private void AccessTable(int table, bool write)
+        {
+            var key = (table << 16) | registers[TableAddress];
+            if(write)
+            {
+                var entry = new ushort[TableWords];
+                Array.Copy(registers, TableWriteData, entry, 0, TableWords);
+                tables[key] = entry;
+                return;
+            }
+            if(tables.TryGetValue(key, out var stored))
+            {
+                Array.Copy(stored, 0, registers, TableReadData, TableWords);
+            }
+            else
+            {
+                Array.Clear(registers, TableReadData, TableWords);
+            }
+        }
+
+        private readonly Dictionary<int, ushort[]> tables = new Dictionary<int, ushort[]>();
         private readonly ushort[] registers = new ushort[0x10000];
         private readonly ushort[,] phy = new ushort[PhyCount, 32];
         private readonly HashSet<ushort> seen = new HashSet<ushort>();
 
-        private const int PhyCount = 5;
+        private const int PhyCount = 5, TableWords = 10;
+        private const int TableControl = 0x0500, TableAddress = 0x0501, TableWriteData = 0x0510, TableReadData = 0x0520;
         private const ushort PhyControl = 0x1f00, PhyStatus = 0x1f01, PhyAddress = 0x1f02, PhyWriteData = 0x1f03, PhyReadData = 0x1f04;
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a bootable GS105PE SPI flash image from Netgear's published files.
 
-On-flash layout (see docs/gs105pe-flash-layout.md):
+On-flash layout (see docs/gs105pe-hardware.md):
 
   0x000000  loader (first two bytes: size of the shared window, 0x4000)
   0x001002  runtime payload bytes 0x0000-0x2ffd  -> code 0x1000-0x3ffd
