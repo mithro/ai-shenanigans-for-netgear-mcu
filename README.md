@@ -73,7 +73,8 @@ There is no simulator on the main branch yet.
 [Pull request #3](https://github.com/mithro/ai-shenanigans-for-netgear-mcu/pull/3), not merged
 yet, adds an 8051 core and an RTL8367N model to [Renode](https://renode.io/).
 
-- All 10 GS105PE versions boot in it and reach their idle loop.
+- All 10 GS105PE versions boot in it and restore their settings, then stall waiting to
+  send their first network packet.
 - It has no network yet, so ping, the web pages and Netgear's discovery protocol
   (NSDP) do not work.
 - The GS108Ev2 and GS108Ev3 have not been started.
