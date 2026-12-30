@@ -1,5 +1,9 @@
 # Accessing the MAC Address Table on the Netgear GS105PE
 
+> **Correction:** this document assumes a Broadcom chip. The GS105PE firmware shows a Realtek
+> RTL8367N/B, so the Broadcom-specific approaches below do not apply to it. See
+> [the firmware comparison](firmware-comparison-gs105pe-vs-gs108e.md).
+
 ## The Problem
 
 The Netgear GS105PE is a 5-port Gigabit Plus (Smart Managed Plus) switch with PoE pass-through. Like all Plus switches, it maintains a full MAC address forwarding table (ARL) in hardware — the switch ASIC learns source MACs and associates them with ingress ports to perform L2 forwarding at line rate. However, Netgear does not expose this table through any official interface. A Netgear community moderator confirmed in 2017 (still true as of 2025) that Plus switches lack an "Address Table" feature in the web UI. The recommended path for MAC table visibility is upgrading to a GS108T or higher-tier Smart Managed Pro switch.

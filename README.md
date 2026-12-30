@@ -8,8 +8,8 @@ simulate these switches and, eventually, write open firmware for them. Today the
 repository holds documents and firmware files only. There is no code to install.
 
 Much of the text was written with AI help, and the documents do not record any
-checks this project made on real hardware. Check anything important against the firmware files or
-the linked sources.
+checks this project made on real hardware. Check anything important against the
+firmware files or the linked sources.
 
 ## Switches covered
 
@@ -37,16 +37,12 @@ There is no firmware for those here.
 | [claude-analysis-2026-02-11.md](claude-analysis-2026-02-11.md) | AI-written overview of the hardware generations and firmware of the Plus range. |
 | [LICENSE](LICENSE) | Apache License 2.0. |
 
-## Known mistakes in the documents
+## Known mistake: the GS105PE chip
 
-- **GS105PE chip.** [gs105pe.md](gs105pe.md) assumes a Broadcom BCM53125, and
-  [claude-analysis-2026-02-11.md](claude-analysis-2026-02-11.md) says "likely" BCM53128.
-  The firmware points to Realtek instead; the
-  [comparison](firmware-comparison-gs105pe-vs-gs108e.md) has the evidence. Do not follow
-  the Broadcom-specific steps in gs105pe.md (chip pins, serial console, registers, the
-  Linux `b53` driver) on a GS105PE.
-- **GS105PE debug page.** The comparison says `/register_debug.cgi` was removed in
-  V1.6.0.17. The name is in the files up to V1.6.0.3 and already gone in V1.6.0.4.
+[gs105pe.md](gs105pe.md) was written assuming a Broadcom BCM53125. The firmware points to
+Realtek instead; the [comparison](firmware-comparison-gs105pe-vs-gs108e.md) has the evidence.
+Do not follow its Broadcom-specific steps (chip pins, serial console, registers, the Linux
+`b53` driver) on a GS105PE.
 
 ## Using the firmware files
 
@@ -72,8 +68,9 @@ The loader files supplied with GS105PE V1.5.0.4 do not have the 20-byte header.
 
 ## Simulation
 
-There is no simulator on the main branch yet. Work on an unmerged branch, not yet
-published, adds an 8051 core and an RTL8367N model to [Renode](https://renode.io/).
+There is no simulator on the main branch yet.
+[Pull request #3](https://github.com/mithro/ai-shenanigans-for-netgear-mcu/pull/3), not merged
+yet, adds an 8051 core and an RTL8367N model to [Renode](https://renode.io/).
 
 - All 10 GS105PE versions boot in it and reach their idle loop.
 - It has no network yet, so ping, the web pages and Netgear's discovery protocol
