@@ -54,6 +54,30 @@ Check Two VLANs
     # Untagged frames of port 3 are in VLAN 1, which ports 1 and 2 have left
     Frame Should Reach  3  broadcast
 
+Counters Should Be
+    [Arguments]         ${port}  ${received}  ${sent}
+    # The firmware sends LLDP frames of about 200 bytes on all ports now and then
+    ${counters}=        Read Statistics  ${SWITCH_IP}  ${MAC}  ${port}
+    Should Be True      $counters[0] == ${received} and 0 <= $counters[1] - (${sent}) < 800 and $counters[2] == 0
+    ...                 port ${port}: ${counters}, not ${{[${received}, ${sent}, 0]}}
+
+Check Counters
+    # Port 1 receives 1000 and 1200 bytes and sends 900, each with 4 bytes of checksum
+    ${one}=             Read Statistics  ${SWITCH_IP}  ${MAC}  1
+    ${two}=             Read Statistics  ${SWITCH_IP}  ${MAC}  2
+    Frame Should Reach  1  broadcast  2  3  size=1000
+    Frame Should Reach  2  1  1  size=900
+    Frame Should Reach  1  2  2  size=1200
+    Counters Should Be  1  ${one}[0] + 2208  ${one}[1] + 904
+    Counters Should Be  2  ${two}[0] + 904  ${two}[1] + 2208
+    # The button "Clear Counters"
+    Submit              /portStatistics.cgi  clearCounters=1
+    Counters Should Be  1  0  0
+    Counters Should Be  2  0  0
+    Frame Should Reach  2  broadcast  1  3  size=1000
+    Counters Should Be  1  0  1004
+    Counters Should Be  2  1004  0
+
 *** Test Cases ***
 Should Learn Addresses
     Boot And Log In
@@ -111,3 +135,11 @@ Should Learn Addresses For Each VLAN
     Frame Should Reach  2  broadcast  3:20/0  source=9
     Frame Should Reach  3  9  1  vlan=10
     Frame Should Reach  3  9  2  vlan=20
+
+Should Count Traffic
+    Boot And Log In
+    Check Counters
+
+Should Count Traffic On V1.4.0.2
+    Boot And Log In     V1.4.0.2
+    Check Counters

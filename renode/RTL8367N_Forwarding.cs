@@ -34,6 +34,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             this.tables = tables;
             acl = new RTL8367N_Acl(registers, tables);
             l2 = new RTL8367N_L2(registers);
+            mib = new RTL8367N_Mib(registers);
         }
 
         public void Reset()
@@ -41,6 +42,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             lock(sync)
             {
                 l2.Reset();
+                mib.Reset();
                 // Inferred reset values: the firmware never sets up port 7, and yet talks through it
                 for(var port = 0; port < PortCount; port++)
                 {
@@ -63,6 +65,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     return outputs;
                 }
+                mib.CountReceived(port, frame);
                 var action = acl.Match(port, frame, out var aclMask);
                 var vlan = Classify(port, frame);
                 var mask = 0;
@@ -111,6 +114,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     return outputs;
                 }
+                mib.CountReceived(CpuPort, frame);
                 var vlan = Classify(CpuPort, frame);
                 if(learn)
                 {
@@ -142,6 +146,22 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
+        public void SelectCounter()
+        {
+            lock(sync)
+            {
+                mib.Select();
+            }
+        }
+
+        public void ControlCounters(int value)
+        {
+            lock(sync)
+            {
+                mib.Control(value);
+            }
+        }
+
         // For tests and scripts
         public int L2Count
         {
@@ -162,7 +182,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     continue;
                 }
-                outputs.Add(new Output { Port = port, Frame = keepFormat ? frame : SetTag(port, frame, vlan), Trapped = trapped });
+                var output = new Output { Port = port, Frame = keepFormat ? frame : SetTag(port, frame, vlan), Trapped = trapped };
+                mib.CountSent(port, output.Frame);
+                outputs.Add(output);
             }
         }
 
@@ -178,7 +200,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 return registers[FloodUnicast];
             }
-            return registers[frame.Take(6).All(x => x == 0xff) ? FloodBroadcast : FloodMulticast];
+            return registers[RTL8367N_Mib.IsBroadcast(frame) ? FloodBroadcast : FloodMulticast];
         }
 
         private int State(int port, int tree) => (registers[PortStates + 2 * (tree & 0xf)] >> (2 * port)) & 3;
@@ -269,6 +291,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly Func<int, bool> linkUp;
         private readonly RTL8367N_Acl acl;
         private readonly RTL8367N_L2 l2;
+        private readonly RTL8367N_Mib mib;
 
         private const int PortCount = 8, UserPorts = 5, CpuPort = 7, Learning = 2, Forwarding = 3;
         private const int FloodUnicast = 0x0890, FloodMulticast = 0x0891, FloodBroadcast = 0x0892, PortIsolation = 0x08a2;

@@ -559,6 +559,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     AccessTable(value & 7, (value & 8) != 0);
                 }
             }
+            else if(address == MibAddress)
+            {
+                forwarding.SelectCounter();
+            }
+            else if(address == MibControl)
+            {
+                forwarding.ControlCounters(value);
+            }
             else if(address == L2Flush)
             {
                 forwarding.FlushL2(value & 0xff);
@@ -726,7 +734,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly RTL8367N_Forwarding forwarding;
         private double skippedSeconds;
 
-        private const int PhyCount = 5, TableWords = 10, CpuPort = 7, L2Table = 4, L2Flush = 0x0a36;
+        private const int PhyCount = 5, TableWords = 10, CpuPort = 7, L2Table = 4, L2Flush = 0x0a36, MibAddress = 0x1004, MibControl = 0x1005;
         private const int CpuControl = 0x121a, ChipReset = 0x1322, ClockSelect = 0x1336, PortStatus = 0x1352;
         private const ushort PortUp1000Full = 0x0096;   // negotiated, link, full duplex, 1000 Mbit/s
         private const int TableControl = 0x0500, TableAddress = 0x0501, TableWriteData = 0x0510, TableReadData = 0x0520;

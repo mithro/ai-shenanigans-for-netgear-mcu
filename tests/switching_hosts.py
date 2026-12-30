@@ -85,6 +85,18 @@ class switching_hosts:
 
     # Settings pages
 
+    def read_statistics(self, ip, mac, port):
+        """Return bytes received, bytes sent and checksum errors of a port from the statistics page."""
+        page = self.peer.get_web_page(ip, mac, "/portStatistics.cgi")
+        row = re.search(rf'<tr class="portID"[^>]*>\s*<td[^>]*>{port}</td>(.*?)(?=<tr class="portID"|</table>)', page, re.S)
+        assert row, f"no row for port {port} in {page}"
+        # V1.6.0.17 has two 32-bit halves for each number, which the page's script joins
+        halves = [int(value) for value in re.findall(r'type="hidden" value="(\d+)"', row[1])]
+        if not halves:
+            return [int(value) for value in re.findall(r'sel="text">(\d+)', row[1])]
+        assert len(halves) == 6, f"unexpected row {row[1]}"
+        return [high << 32 | low for high, low in zip(halves[::2], halves[1::2])]
+
     def configure(self, ip, mac, path, *steps):
         """Open a page, submit its form once for every step, and wait until the firmware serves the page again.
 
