@@ -130,8 +130,9 @@ Seen in the simulation (F):
 - Loader mode is entered without a chip reset. The runtime writes 5555, 1234, 5678, aaaa to
   registers 0x172e-0x1731 and its IP address, netmask and gateway to 0x1723-0x1728, and
   jumps to the loader, which then waits for an update.
-- Nothing was found in the loader that clears the four numbers, and it resets the chip after
-  an update. So a chip reset must clear them, or the new firmware would never start (I).
+- The loader has a routine that clears the four numbers (bank 1, 0xdc75), but nothing was
+  found that calls it. The loader resets the chip after an update, so a chip reset must clear
+  them, or the new firmware would never start (I).
 - Loader mode is requested by the web page `/fwug.cgi`, or by an NSDP write of 01 to tag 0x0010.
 - The loader takes the update file by TFTP on port 69, in 512-byte blocks. It then resets
   the chip and the new version starts.
