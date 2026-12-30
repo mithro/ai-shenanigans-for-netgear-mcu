@@ -1,4 +1,5 @@
-// Flash type and size.  Uses only the commands 9f (ID), 05 and 35 (status) and 03 (read).
+// Flash type and size.  Uses only the commands 9f (ID), 05 (status) and 0b (read).  Command 35,
+// the second status byte of some makes, is "enter QPI mode" on Macronix parts, so it is not used.
 #include "hwtest.h"
 
 static void print_data(uint8_t count)
@@ -45,10 +46,7 @@ void test_flash(void)
     key("jedec_id", '=');
     print_data(3);
     flash_command(0x05, 1);
-    key("status_1", '=');
-    print_data(1);
-    flash_command(0x35, 1);
-    key("status_2", '=');
+    key("status", '=');
     print_data(1);
 
     flash_read(0, 0);
@@ -60,6 +58,7 @@ void test_flash(void)
         put_text("flash.same_at_");
         put_hex8(address_2);
         put_text("0000 = ");
-        put_text(is_start(address_2) ? "yes\n" : "no\n");
+        put_text(is_start(address_2) ? "yes" : "no");
+        end_line();
     }
 }

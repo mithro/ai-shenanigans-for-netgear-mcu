@@ -1,14 +1,19 @@
-// What does SFR 97 do to XDATA?  Only reads while it is 1.
+// What does SFR 97 do to XDATA?  While it is 1 this only reads the window at 4000 and uses
+// no other XDATA, in case more of XDATA changes than expected.
 #include "hwtest.h"
 
 #define WINDOW ((volatile __xdata uint8_t *)0x4000)
 
-static __xdata uint8_t old[6], data[6];
+static __xdata uint8_t old[6];
+static __idata uint8_t data[6];     // not in XDATA, see above
+static __data uint8_t i;
 
 static void print_window(const __code char *name, uint8_t bank, uint8_t map)
 {
-    uint8_t i;
-
+    for(i = 0; i < 6; i++)
+    {
+        data[i] = 0xee;     // shows if a read did not store anything
+    }
     PSBANK = bank;
     MAP_FLASH = map;
     for(i = 0; i < 6; i++)
@@ -27,8 +32,6 @@ static void print_window(const __code char *name, uint8_t bank, uint8_t map)
 
 void test_mapflash(void)
 {
-    uint8_t i;
-
     MAP_FLASH = 0;
     for(i = 0; i < 6; i++)
     {

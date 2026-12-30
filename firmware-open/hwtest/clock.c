@@ -15,24 +15,34 @@ static void start_timer0(uint16_t counts)
     TR0 = 1;
 }
 
+// Returns 0 if the timer does not overflow in many times the expected 10 ms
+static uint8_t wait_timer0(void)
+{
+    uint32_t tries = 0;
+
+    while(!TF0)
+    {
+        if(++tries == 1000000)
+        {
+            timeouts++;
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void mark(uint16_t number)
 {
     key_hex("mark", number, '?');
-    put_text("timer periods of 10 ms\n");
+    put_text("timer periods of 10 ms");
+    end_line();
 }
 
-void test_clock(void)
+// Timer 0 counts clock / 4 and timer 1 clock / 12, so timer 0 is 3 times as fast
+static void compare_timers(void)
 {
-    uint16_t i, loops, fast, slow;
+    uint16_t fast, slow, tries = 0;
 
-    key("select_at_reset", '=');
-    put_hex16(clock_select_at_reset);
-    end_line();
-    key("select", '=');
-    put_hex16(reg_read(REG_CLOCK_SELECT));
-    end_line();
-
-    // Timer 0 counts clock / 4 and timer 1 clock / 12, so timer 0 is 3 times as fast
     TCON = 0;
     TMOD = 0x11;
     TH0 = TL0 = TH1 = TL1 = 0;
@@ -40,24 +50,56 @@ void test_clock(void)
     TCON = 0x50;
     while(TH0 < 0xc0)
     {
+        if(--tries == 0)
+        {
+            timeouts++;
+            break;
+        }
     }
     TCON = 0;
     CKCON = 0;
     fast = ((uint16_t)TH0 << 8) | TL0;
     slow = ((uint16_t)TH1 << 8) | TL1;
     key("timer_ratio_x100", '~');
-    put_number(((uint32_t)fast * 100) / slow);
+    if(slow == 0)
+    {
+        put_text("timer 1 does not run");
+    }
+    else
+    {
+        put_number(((uint32_t)fast * 100) / slow);
+    }
     end_line();
+}
 
-    // Instruction speed: rounds of this loop in 10 ms
+void test_clock(void)
+{
+    uint16_t i, loops;
+
+    key("select_at_reset", '=');
+    put_hex16(clock_select_at_reset);
+    end_line();
+    key("select", '=');
+    put_hex16(reg_read(REG_CLOCK_SELECT));
+    end_line();
+    compare_timers();
+
+    // Instruction speed: rounds of this loop in 1 ms
     loops = 0;
-    start_timer0(PERIOD);
-    while(!TF0)
+    start_timer0(PERIOD / 10);
+    while(!TF0 && loops != 0xffff)
     {
         loops++;
     }
-    key("loops_in_10ms", '~');
-    put_number(loops);
+    key("loops_in_1ms", '~');
+    if(loops == 0xffff)
+    {
+        put_text("overflow");
+    }
+    else
+    {
+        put_number(loops);
+    }
     end_line();
 
     // Let the serial port finish first, so that both marks start equally late
@@ -68,8 +110,12 @@ void test_clock(void)
     mark(0);
     for(i = 0; i < 500; i++)
     {
-        while(!TF0)
+        if(!wait_timer0())
         {
+            key("timer_0", '=');
+            put_text("does not run");
+            end_line();
+            return;
         }
         start_timer0(PERIOD);
     }

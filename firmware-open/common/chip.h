@@ -34,8 +34,8 @@ __sbit __at(0x80) FLASH_BUSY;
 __sbit __at(0x82) FLASH_START;
 __sfr __at(0x96) PSBANK;
 __sfr __at(0x97) MAP_FLASH;
-__sfr __at(0x9a) FLASH_DUMMY;
-__sfr __at(0x9d) FLASH_MODE;
+__sfr __at(0x9a) FLASH_MODE;    // 0x18 with command BB, 0 with one data line
+__sfr __at(0x9d) FLASH_DUMMY;   // dummy cycles between address and data
 __sfr __at(0x9e) FLASH_TCONF;   // bits 0-2: data bytes, bit 3: write, bit 4: no address
 __sfr __at(0xa0) REG_GO;        // 1: read, 3: write
 __sfr __at(0xa1) REG_STATUS;    // 0: done
@@ -71,7 +71,20 @@ __sfr __at(0xbb) BANK_RETURN;
 #define SAVED_SFR_COUNT 33
 // An absolute address, so SDCC does not clear it.  Below 0x4000, because after reset
 // the flash may be visible in XDATA from there.
-extern __xdata __at(0x3f00) uint8_t saved_sfrs[SAVED_SFR_COUNT];
+extern __xdata __at(0x3f00) uint8_t saved_sfrs[SAVED_SFR_COUNT + 4];
+
+// Two known bytes before and after the saved registers tell whether there is RAM
+#define CANARY_1 0x5a
+#define CANARY_2 0xa5
+#define SAVED_SFR(i) (saved_sfrs[(i) + 2])
+uint8_t are_sfrs_saved(void);
+
+// Waits that were given up.  Every wait for the chip has a limit, because a wrong value
+// is easier to understand than silence.
+extern __xdata uint16_t timeouts;
+
+// 8 characters that tools/mkopen.py replaces by a checksum of the program
+extern const __code char build_id[];
 
 // Switch registers that chip_init() changes, as they were before
 extern __xdata uint16_t clock_select_at_reset;
@@ -97,7 +110,7 @@ uint16_t phy_read(uint8_t phy, uint8_t reg);
 // Results go to flash_data.
 extern __xdata uint8_t flash_data[4];
 void flash_command(uint8_t command, uint8_t count);         // no address
-void flash_read(uint8_t address_2, uint16_t address);       // 4 bytes, command 03
+void flash_read(uint8_t address_2, uint16_t address);       // 4 bytes, command 0b
 
 void put_char(char c);
 void put_text(const __code char *text);

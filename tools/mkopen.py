@@ -3,13 +3,21 @@
 
 The image starts with the size of the shared window (00 40), then code address 0.
 Address 0x4000 of banks 1 to 4 gets a marker, "BANK01" and so on, for the psbank and
-mapflash tests.  With --size the image is padded to a whole flash, for the simulation.
+mapflash tests.  The program's build id is set to the CRC-32 of its code.
+
+For a real switch use --overlay with a full copy of its flash: everything that the program
+does not replace is kept, such as the MAC address and the settings.  --size fills the
+rest of the flash with ff instead, which is only for the simulation.
 """
 import argparse
 import sys
+import zlib
 
 CODE_LIMIT = 0x3FFE
 BANK_SIZE = 0xC000
+BANKS = (1, 2, 3, 4)
+DUMP_SIZES = (0x100000, 0x200000)
+BUILD_ID = b"@BUILD@@"
 
 
 def parse_hex(text):
@@ -28,6 +36,8 @@ def parse_hex(text):
             raise ValueError(f"line {number}: {e}") from None
         address, kind, data = record[1] << 8 | record[2], record[3], record[4:-1]
         if kind == 1:
+            if used == 0:
+                raise ValueError("the file contains no code")
             return bytes(code), used
         if kind != 0:
             raise ValueError(f"line {number}: record type {kind} is not supported")
@@ -38,12 +48,27 @@ def parse_hex(text):
     raise ValueError("no end record")
 
 
-def build(code, size, mac):
-    image = bytearray(b"\x00\x40" + code)
-    for bank in range(1, 5):
-        image += (b"BANK%02d" % bank).ljust(BANK_SIZE if bank < 4 else 16, b"\xff")
-    if size:
-        image = image.ljust(size, b"\xff")
+def set_build_id(code):
+    if code.count(BUILD_ID) != 1:
+        raise ValueError(f"expected one place for the build id, found {code.count(BUILD_ID)}")
+    return code.replace(BUILD_ID, b"%08x" % zlib.crc32(code))
+
+
+def build(code, size=0, mac=None, dump=None):
+    # Address 0x4000 of a bank is this far into the flash
+    markers = {0x4000 + (bank - 1) * BANK_SIZE: b"BANK%02d" % bank for bank in BANKS}
+    smallest = max(markers) + 16
+    if dump is not None:
+        if len(dump) not in DUMP_SIZES or dump[:2] != b"\x00\x40":
+            raise ValueError("the dump is not a complete GS105PE flash of 1 or 2 MB")
+        image = bytearray(dump)
+    else:
+        if size and size < smallest:
+            raise ValueError(f"--size {size:#x} is too small, the image needs {smallest:#x}")
+        image = bytearray(b"\xff" * (size or smallest))
+    image[: 2 + CODE_LIMIT] = b"\x00\x40" + set_build_id(code)
+    for address, marker in markers.items():
+        image[address : address + len(marker)] = marker
     if mac:
         if len(image) < 0x1FC006:
             raise ValueError("a MAC address needs --size 0x200000")
@@ -51,23 +76,36 @@ def build(code, size, mac):
     return bytes(image)
 
 
+def mac_address(text):
+    mac = bytes.fromhex(text.replace(":", ""))
+    if len(mac) != 6:
+        raise ValueError
+    return mac
+
+
 def main():
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("input")
     p.add_argument("output")
-    p.add_argument("--size", type=lambda x: int(x, 0), default=0, help="pad to this many bytes")
-    p.add_argument("--mac", type=lambda x: bytes.fromhex(x.replace(":", "")), help="store this MAC address")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--size", type=lambda x: int(x, 0), default=0, help="pad with ff to this many bytes")
+    group.add_argument("--overlay", metavar="DUMP", help="put the program into a copy of this flash dump")
+    p.add_argument("--mac", type=mac_address, help="store this MAC address, for the simulation")
     a = p.parse_args()
-    if a.mac is not None and len(a.mac) != 6:
-        sys.exit("MAC address must be 6 bytes")
+    if a.overlay and a.mac:
+        p.error("--mac cannot be used with --overlay, which keeps the switch's own address")
     try:
-        with open(a.input) as f:
+        dump = None
+        if a.overlay:
+            with open(a.overlay, "rb") as f:
+                dump = f.read()
+        with open(a.input, encoding="ascii") as f:
             code, used = parse_hex(f.read())
-        image = build(code, a.size, a.mac)
-    except ValueError as e:
+        image = build(code, a.size, a.mac, dump)
+        with open(a.output, "wb") as f:
+            f.write(image)
+    except (OSError, ValueError) as e:
         sys.exit(f"mkopen: {a.input}: {e}")
-    with open(a.output, "wb") as f:
-        f.write(image)
     print(f"{a.output}: {used} bytes of code, {CODE_LIMIT - used} free")
 
 

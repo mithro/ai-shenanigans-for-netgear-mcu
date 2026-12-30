@@ -3,6 +3,7 @@
 __xdata uint16_t clock_select_at_reset;
 __xdata uint16_t misc_config_at_reset;
 __xdata uint8_t flash_data[4];
+__xdata uint16_t timeouts;
 
 #define BAUD_RELOAD (65536 - 34)    // 62.5 MHz / 32 / 34 = 57445 baud
 
@@ -22,14 +23,18 @@ void chip_init(uint8_t can_receive)
     TI = 1;
 }
 
-// Gives up after a while: a wrong value is easier to understand than silence
 static void reg_wait(void)
 {
     uint8_t tries = 255;
 
     __asm__("nop\nnop\nnop\nnop");
-    while(REG_STATUS != 0 && --tries != 0)
+    while(REG_STATUS != 0)
     {
+        if(--tries == 0)
+        {
+            timeouts++;
+            return;
+        }
     }
 }
 
@@ -59,49 +64,66 @@ uint16_t phy_read(uint8_t phy, uint8_t reg)
 
     reg_write(0x1f02, 0x2000 | ((uint16_t)phy << 5) | reg);
     reg_write(0x1f00, 1);
-    while(reg_read(0x1f01) != 0 && --tries != 0)
+    while(reg_read(0x1f01) != 0)
     {
+        if(--tries == 0)
+        {
+            timeouts++;
+            break;
+        }
     }
     return reg_read(0x1f04);
 }
 
-// Runs from the shared window, which does not need the flash.  The read mode is put
-// back afterwards, because code in the banks is fetched with it.
-static void flash_run(uint8_t command, uint8_t tconf)
+static void flash_wait(void)
 {
-    uint8_t dummy = FLASH_DUMMY, mode = FLASH_MODE, old_command = FLASH_READ_COMMAND;
+    uint16_t tries = 0;
 
     while(FLASH_BUSY)
     {
+        if(--tries == 0)
+        {
+            timeouts++;
+            return;
+        }
     }
-    FLASH_DUMMY = 0;
+}
+
+// Runs from the shared window, which does not need the flash.  All settings are put
+// back afterwards, because code in the banks is fetched with them.
+static void flash_run(uint8_t command, uint8_t tconf, uint8_t dummy_cycles)
+{
+    uint8_t mode = FLASH_MODE, dummy = FLASH_DUMMY, old_tconf = FLASH_TCONF, old_command = FLASH_READ_COMMAND;
+
+    flash_wait();
     FLASH_MODE = 0;
+    FLASH_DUMMY = dummy_cycles;
     FLASH_TCONF = tconf;
     FLASH_READ_COMMAND = command;
     FLASH_START = 1;
-    while(FLASH_BUSY)
-    {
-    }
+    flash_wait();
     flash_data[0] = FLASH_DATA_0;
     flash_data[1] = FLASH_DATA_1;
     flash_data[2] = FLASH_DATA_2;
     flash_data[3] = FLASH_DATA_3;
-    FLASH_DUMMY = dummy;
-    FLASH_READ_COMMAND = old_command;
     FLASH_MODE = mode;
+    FLASH_READ_COMMAND = old_command;
+    FLASH_DUMMY = dummy;
+    FLASH_TCONF = old_tconf;
 }
 
 void flash_command(uint8_t command, uint8_t count)
 {
-    flash_run(command, 0x10 | count);
+    flash_run(command, 0x10 | count, 0);
 }
 
+// Command 0b works at the full speed of the flash.  Command 03 has a lower limit.
 void flash_read(uint8_t address_2, uint16_t address)
 {
     FLASH_ADDR_2 = address_2;
     FLASH_ADDR_1 = address >> 8;
     FLASH_ADDR_0 = address & 0xff;
-    flash_run(0x03, 4);
+    flash_run(0x0b, 4, 8);
 }
 
 void put_char(char c)

@@ -1,5 +1,5 @@
-// How much XDATA RAM is there?  Tags one byte in every KB, looks at all of them, and
-// puts the old values back.
+// How much XDATA RAM is there?  Writes one byte in every KB, from 03f5 to fff5, looks at
+// all of them, and puts the old values back.
 #include "hwtest.h"
 
 #define BLOCKS 64
