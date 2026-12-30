@@ -60,7 +60,7 @@ Isolation check. PoE+ and PoE- are the two conductors after the bridge rectifier
    continuous copper gap. Trace every PoE controller signal, such as T2P, that crosses it.
 4. **OWNER** Live test, battery-powered meter on DC volts, nothing else connected. Fit every clip with the board
    unplugged and discharged; then power on, read, power off and discharge before moving a clip:
-   - meter alone, PoE+ to PoE-: must read about 48 V, or the test proves nothing
+   - meter alone, PoE+ to PoE-: must read 44 to 57 V, or the test proves nothing
    - meter **and** 100 kΩ (0.25 W, 100 V) together, board ground to PoE+
    - the same, board ground to PoE-
 
@@ -71,6 +71,8 @@ about 2 V [I]. If either is higher, or anything is unclear, it is not isolated. 
 
 Rules while working:
 
+- **Never hold a probe on a chip pin with power on.** The pins are 0.40 mm apart, and pin 53, next to pin 54, is a
+  1.1 V supply [P: R]: one slip can destroy the board. Use a test pad, or a wire attached while the board is unplugged.
 - Ethernet between the Pi and switch is transformer coupled. Use unshielded cable, so that
   the shield does not join the grounds.
 - Keep probes and clips away from the PoE section, the jacks' centre taps and ports 1, 2 and 5.
@@ -125,6 +127,9 @@ group in use. A meter shows whether the switch is on.
 - **MDIO:** ISO1640 side 1 to the Pi through 100 Ω, side 2 to the switch, 4.7 kΩ to each side's supply; pull up its unused
   channel too. It releases its lines when either supply is missing [P: ISO2 p.34]. Its low level on side 1 can be
   0.71 V [P: ISO2 p.14], close to the Pi's 0.8 V limit: **test it on the bench first.**
+- **MDIO speed:** MDIO rises slowly through its pull-up while MDC is driven hard, so the clock can overtake the data. Linux's
+  bit-bang drivers wait only 10 to 250 ns and may fail or turn a read into a write [I]. Start with a userspace
+  program at 50 kHz or less, and check both lines on a scope before attaching the switch. 2.2 kΩ on MDIO also helps.
 - **Optocouplers:** SFH617A-4, 5.3 kV [P: OC p.1], transistor side on the switch, 330 Ω from the GPIO to the LED (about
   6 mA). Check that each holds 820 Ω to 3.3 V (about 4 mA) below 0.4 V.
 - **Rail current:** 30 mA for everything at once has no margin; one group needs about 10-15 mA [I, from P: ISO p.16].
@@ -334,7 +339,7 @@ release it in the middle of a read.
 
 | Step | Switch | RESET | FLASH | TX | CONTROL |
 |---|---|---|---|---|---|
-| 1. Start the Pi. Unplug TX and CONTROL connectors | Off, discharged | off | off | off | off |
+| 1. Start the Pi. Plug in the RESET and FLASH connectors, unplug SERIAL and CONTROL | Off, discharged | off | off | off | off |
 | 2. Hold reset | Off | **on** | off | off | off |
 | 3. Fit the clip. /WP and /HOLD keep their on-board pull-ups [M] | Off | on | off | off | off |
 | 4. **OWNER** Power on. Rail 3.3 V, reset low? | **On** | on | off | off | off |
@@ -357,7 +362,11 @@ P=linux_spi:dev=/dev/spidev1.0,spispeed=1000
 # Identify. Stop if the part is not recognised.
 flashrom -p $P
 flashrom -p $P -r a.bin
-# Refit the clip, then read again.
+```
+
+Finish all eight steps, refit the clip and read again:
+
+```
 flashrom -p $P -r b.bin
 cmp a.bin b.bin && sha256sum a.bin
 ```
@@ -494,10 +503,16 @@ On a Pi 5 the overlays, serial and SPI hardware differ: check again before using
 **Board on, nothing else connected (OWNER)**
 
 - [ ] GS105PE: isolation check, step 4
-- [ ] 3.3 V rail and its spare current (see [harness](#isolated-harness)); idle voltage of serial TX, RX, reset, flash and management pins
-- [ ] GS105PE pin 54 at start and while running, on 802.3af and 802.3at sources
-- [ ] Serial bit time, both during the loader and the runtime
+- [ ] 3.3 V rail and its spare current (see [harness](#isolated-harness)), on large parts only
 - [ ] Normal supply current, for choosing the relay and limits
+
+**Board on, leads attached in step 4 (OWNER)**
+
+- [ ] After step 4: idle voltage of serial TX, RX and reset
+- [ ] After step 4: GS105PE pin 54 at start and while running, on 802.3af and 802.3at sources
+- [ ] Step 5: flash CS, CLK and DI, on the clip
+- [ ] Step 7: serial bit time, both during the loader and the runtime
+- [ ] Step 12: management pins
 
 ## Bring-up order
 
@@ -508,10 +523,12 @@ discharged**. From step 3 on, every power-up needs the owner's yes.
 2. Test each harness group alone, **not attached to a switch**, with a bench supply on its RAIL lead. Check every line with the Pi
    booting, running, shut down and unplugged, and with RAIL on and off. Toggles off: every switch-side line
    released, apart from MDIO's pull-up. RAIL off: no switch-side line shows a voltage. TX must never go low by itself.
-3. **OWNER** Power the switch from its normal source and do the live measurements. Ports 1 and 2 empty.
+3. **OWNER** Power the switch from its normal source and do the first group of live measurements. Ports 1 and 2 empty.
 4. **OWNER** Switch unplugged and discharged: attach the RAIL, SWITCH GROUND, RESET and serial leads, soldering if needed.
    The clip brings its own. Check for shorts between RAIL, GROUND and each neighbour. Leave the SERIAL connector unplugged.
-5. **OWNER** Reset test. Each letter is a separate power cycle, with everything fitted before power-on:
+   Then power on and measure the serial, reset and pin 54 voltages on these leads.
+5. **OWNER** Reset test. Each letter is a separate power cycle, with everything fitted before power-on. Reach
+   CS, CLK and DI with the flash clip, its connector unplugged from the harness and brought out to terminals:
    - (a) RESET connector and scope only. One pulse of 100 ms or more: the switch restarts normally.
    - (b) RESET on, then power on: flash CS and CLK stay still.
    - (c) As (b), with 10 kΩ from each of CS, CLK and DI to ground. Note the voltages.
@@ -529,7 +546,7 @@ discharged**. From step 3 on, every power-up needs the owner's yes.
     Flash method A becomes possible only now. Never type `e` or `ev` in the viewer.
 11. **OWNER** Power control from the Pi.
 12. **OWNER** Management bus: GS108E first, as Linux supports it. On the GS105PE, check the pin 81 strap and turn CONTROL
-    on only after start. Read the chip ID only.
+    on only after start. Read the chip ID only, slowly: see MDIO speed under [harness](#isolated-harness).
 13. **OWNER** Strap changes, then DSA tests.
 14. **OWNER** Flash writing: first on a spare chip, then the unmodified backup, then changed images.
 
