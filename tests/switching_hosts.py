@@ -67,7 +67,8 @@ class switching_hosts:
                     tci = struct.unpack(">H", body[2:4])[0]
                     tag = f":{tci & 0xFFF}/{tci >> 13}"
                     body = body[4:]
-                if body[:6] != sent[1][:6]:
+                # The switch's own LLDP frames start like those of a host, but come from another address
+                if body[:6] != sent[1][:6] or data[6:12] != sent[0][6:]:
                     continue
                 size = min(len(body), len(sent[1]))
                 assert data[:12] == sent[0] and body[:size] == sent[1][:size], f"frame changed on port {port}: {data.hex()}"
