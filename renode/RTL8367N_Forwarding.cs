@@ -43,16 +43,25 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 l2.Reset();
                 mib.Reset();
+                limiter.Reset();
                 // Inferred reset values: the firmware never sets up port 7, and yet talks through it
                 for(var port = 0; port < PortCount; port++)
                 {
                     registers[PortIsolation + port] = 0xff;
+                    SetUnlimited(IngressRate + 0x20 * port);
+                    SetUnlimited(EgressRate + 2 * port);
                 }
                 for(var tree = 0; tree < 16; tree++)
                 {
                     registers[PortStates + 2 * tree] = 0xffff;
                 }
             }
+        }
+
+        private void SetUnlimited(int register)
+        {
+            registers[register] = 0xffff;
+            registers[register + 1] = 1;
         }
 
         // A frame that came in on a port
@@ -66,9 +75,17 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                     return outputs;
                 }
                 mib.CountReceived(port, frame);
+                if(!limiter.Admit(port, Rate(IngressRate + 0x20 * port), RTL8367N_Mib.SizeOnWire(frame), seconds()))
+                {
+                    return outputs;
+                }
                 var action = acl.Match(port, frame, out var aclMask);
                 var vlan = Classify(port, frame);
                 var mask = 0;
+                if(!PassesStormControl(port, frame, vlan))
+                {
+                    return outputs;
+                }
                 if(IsAdmitted(port, frame, vlan))
                 {
                     var state = State(port, vlan.FilteringId);
@@ -87,7 +104,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     mask = 1 << CpuPort;
                 }
-                Emit(outputs, mask, frame, vlan, port, action == RTL8367N_Acl.Forward.Trap, false);
+                Emit(outputs, mask, frame, vlan, action == RTL8367N_Acl.Forward.Trap, false);
+                Mirror(outputs, port, frame);
                 return outputs;
             }
         }
@@ -125,7 +143,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     mask &= Lookup(frame, vlan) & registers[PortIsolation + CpuPort] & vlan.Members & ForwardingPorts(vlan.FilteringId);
                 }
-                Emit(outputs, mask & ~(1 << CpuPort), frame, vlan, CpuPort, false, keepFormat);
+                Emit(outputs, mask & ~(1 << CpuPort), frame, vlan, false, keepFormat);
+                Mirror(outputs, CpuPort, frame);
                 return outputs;
             }
         }
@@ -174,7 +193,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
-        private void Emit(List<Output> outputs, int mask, byte[] frame, Vlan vlan, int from, bool trapped, bool keepFormat)
+        private void Emit(List<Output> outputs, int mask, byte[] frame, Vlan vlan, bool trapped, bool keepFormat)
         {
             for(var port = 0; port < PortCount; port++)
             {
@@ -182,9 +201,69 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     continue;
                 }
-                var output = new Output { Port = port, Frame = keepFormat ? frame : SetTag(port, frame, vlan), Trapped = trapped };
-                mib.CountSent(port, output.Frame);
-                outputs.Add(output);
+                Emit(outputs, port, keepFormat ? frame : SetTag(port, frame, vlan), trapped);
+            }
+        }
+
+        private void Emit(List<Output> outputs, int port, byte[] frame, bool trapped)
+        {
+            if(port < UserPorts && !limiter.Admit(EgressBuckets + port, Rate(EgressRate + 2 * port), RTL8367N_Mib.SizeOnWire(frame), seconds()))
+            {
+                mib.CountDiscarded(port);
+                return;
+            }
+            mib.CountSent(port, frame);
+            outputs.Add(new Output { Port = port, Frame = frame, Trapped = trapped });
+        }
+
+        // The monitor port gets what source ports receive, as it came in, and what they send, as it goes out.
+        // Inferred: it gets a frame only once, and also frames that go nowhere else.
+        private void Mirror(List<Output> outputs, int from, byte[] frame)
+        {
+            var control = registers[MirrorControl];
+            var sources = registers[MirrorSources];
+            var monitor = (control >> 4) & 7;
+            if(monitor >= UserPorts || !linkUp(monitor) || outputs.Any(x => x.Port == monitor))
+            {
+                return;
+            }
+            if((control & MirrorReceived) != 0 && (sources & (1 << from)) != 0)
+            {
+                Emit(outputs, monitor, frame, false);
+                return;
+            }
+            var sent = (control & MirrorSent) == 0 ? null : outputs.FirstOrDefault(x => (sources & (1 << x.Port)) != 0);
+            if(sent != null)
+            {
+                Emit(outputs, monitor, sent.Frame, false);
+            }
+        }
+
+        // Each port has its own meter for broadcast, multicast and unknown destinations
+        private bool PassesStormControl(int port, byte[] frame, Vlan vlan)
+        {
+            var isKnown = l2.Find(frame, 0, vlan.Scope, seconds()) != null;
+            var isMulticast = (frame[0] & 1) != 0;
+            if(isKnown && !isMulticast)
+            {
+                return true;
+            }
+            var kind = RTL8367N_Mib.IsBroadcast(frame) ? 0 : !isMulticast ? 2 : isKnown ? 1 : 3;
+            if((registers[StormControl + kind] & (1 << port)) == 0)
+            {
+                return true;
+            }
+            var meter = (registers[StormMeters + 8 * kind + port / 2] >> (8 * (port & 1))) & 0x3f;
+            return limiter.Admit(MeterBuckets + meter, Rate(MeterRates + 2 * meter), RTL8367N_Mib.SizeOnWire(frame), seconds());
+        }
+
+        private int Rate(int register) => registers[register] | ((registers[register + 1] & 1) << 16);
+
+        public void LinkDown(int port)
+        {
+            lock(sync)
+            {
+                l2.LinkDown(port);
             }
         }
 
@@ -292,11 +371,15 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly RTL8367N_Acl acl;
         private readonly RTL8367N_L2 l2;
         private readonly RTL8367N_Mib mib;
+        private readonly RTL8367N_Limiter limiter = new RTL8367N_Limiter();
 
         private const int PortCount = 8, UserPorts = 5, CpuPort = 7, Learning = 2, Forwarding = 3;
         private const int FloodUnicast = 0x0890, FloodMulticast = 0x0891, FloodBroadcast = 0x0892, PortIsolation = 0x08a2;
         private const int PortSettings = 0x000e, PortStates = 0x0a00;
         private const int VlanTable = 3, LearnByVlan = 0x4000, PortVlan = 0x0700, MemberConfigurations = 0x0728;
         private const int VlanControl = 0x07a8, IngressFilter = 0x07a9, AcceptedFrames = 0x07aa;
+        private const int MirrorControl = 0x121c, MirrorReceived = 0x0200, MirrorSent = 0x0400, MirrorSources = 0x12fb;
+        private const int IngressRate = 0x000f, EgressRate = 0x038c, StormControl = 0x0a40, StormMeters = 0x0a44, MeterRates = 0x1400;
+        private const int EgressBuckets = 0x100, MeterBuckets = 0x200;
     }
 }

@@ -78,6 +78,17 @@ Check Counters
     Counters Should Be  1  0  1004
     Counters Should Be  2  1004  0
 
+Check Mirroring
+    # Port 3 gets what port 1 sends and receives, and nothing else
+    Frame Should Reach  1  2  2  3
+    Frame Should Reach  2  1  1  3
+    Frame Should Reach  3  2  2
+    Frame Should Reach  2  3  3
+
+Port Becomes
+    [Arguments]         ${port}  @{state}
+    Wait Until Keyword Succeeds  10  0.2  Port Should Be  ${SWITCH_IP}  ${MAC}  ${port}  @{state}
+
 *** Test Cases ***
 Should Learn Addresses
     Boot And Log In
@@ -143,3 +154,66 @@ Should Count Traffic
 Should Count Traffic On V1.4.0.2
     Boot And Log In     V1.4.0.2
     Check Counters
+
+Should Mirror A Port
+    Boot And Log In
+    Check Learning
+    # On this page 0 means enable and 1 disable.  hiddenMem has a digit for each source port.
+    Submit              /mirror.cgi  mirroring=0 select=3 hiddenMem=10000
+    Check Mirroring
+    Submit              /mirror.cgi  mirroring=1 select=3 hiddenMem=10000
+    Frame Should Reach  1  2  2
+
+Should Disable A Port
+    Boot And Log In
+    Check Learning
+    Submit              /status.cgi  port2=checked SPEED=2 FLOW_CONTROL=2 DESCRIPTION=
+    Port Becomes        2  Down
+    Frame Should Reach  1  broadcast  3
+    Frame Should Reach  2  broadcast
+    Submit              /status.cgi  port2=checked SPEED=1 FLOW_CONTROL=2 DESCRIPTION=
+    Port Becomes        2  Up  1000M
+    Frame Should Reach  1  broadcast  2  3
+    Frame Should Reach  2  broadcast  1  3
+
+Should Set The Speed Of A Port
+    Boot And Log In
+    Port Should Be      ${SWITCH_IP}  ${MAC}  2  Up  1000M
+    Submit              /status.cgi  port2=checked SPEED=6 FLOW_CONTROL=2 DESCRIPTION=
+    Port Becomes        2  Up  100M
+    Submit              /status.cgi  port2=checked SPEED=4 FLOW_CONTROL=2 DESCRIPTION=
+    Port Becomes        2  Up  10M
+    Frame Should Reach  1  broadcast  2  3
+
+Should Notice A Pulled Cable
+    Boot And Log In
+    Check Learning
+    Execute Command     sysbus.port2 Unplugged true
+    Port Becomes        2  Down
+    # The address went with the link, so this is flooded
+    Frame Should Reach  1  2  3
+    Execute Command     sysbus.port2 Unplugged false
+    Port Becomes        2  Up  1000M
+    Frame Should Reach  1  2  2  3
+
+Should Limit The Rate Of A Port
+    Boot And Log In
+    Check Learning
+    Burst Should Be Limited  1  2  2  0
+    # Port 1 may send 512 kbit/s into the switch
+    Submit              /rateLimit.cgi  port1=checked IngressRate=2 EgressRate=1
+    Burst Should Be Limited  1  2  2  512
+    Burst Should Be Limited  2  1  1  0
+    # and now only 1024 kbit/s out of it
+    Submit              /rateLimit.cgi  port1=checked IngressRate=1 EgressRate=3
+    Burst Should Be Limited  1  2  2  0
+    Burst Should Be Limited  2  1  1  1024
+
+Should Limit Storms
+    Boot And Log In
+    Check Learning
+    Submit              /broadCastFilter.cgi  status=Enable  status=Enable port1=checked stormControlRate=2
+    Burst Should Be Limited  1  broadcast  3  512
+    # Unknown addresses count as a storm too, known ones do not
+    Burst Should Be Limited  1  9  3  512
+    Burst Should Be Limited  1  2  2  0

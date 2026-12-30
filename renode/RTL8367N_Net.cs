@@ -54,11 +54,26 @@ namespace Antmicro.Renode.Peripherals.Network
         // Ports of a switch have no address of their own
         public MACAddress MAC { get; set; }
 
-        public bool LinkUp => FrameReady != null;
+        public bool LinkUp => FrameReady != null && !Unplugged;
+
+        // Pulls the cable while the simulation runs
+        public bool Unplugged
+        {
+            get => unplugged;
+            set
+            {
+                unplugged = value;
+                LinkChanged?.Invoke();
+            }
+        }
+
+        public Action LinkChanged { get; set; }
 
         public Action<byte[]> Received { get; set; }
 
         public event Action<EthernetFrame> FrameReady;
+
+        private bool unplugged;
     }
 }
 

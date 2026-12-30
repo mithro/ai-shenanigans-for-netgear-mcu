@@ -83,7 +83,48 @@ class switching_hosts:
         logger.info(f"host {host} to {to}, VLAN {vlan}: received by {received}")
         assert received == sorted(expected), f"frame from {host} to {to} (VLAN {vlan}) reached {received}, not {sorted(expected)}"
 
+    # Bursts
+
+    @staticmethod
+    def simulated_time():
+        """Simulated seconds since the start."""
+        text = BuiltIn().run_keyword("Execute Command", "machine ElapsedVirtualTime")
+        hours, minutes, seconds = re.search(r"(\d+):(\d+):([\d.]+)", text).groups()
+        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+    def burst_should_be_limited(self, host, to, receiver, kbits, count=100, size=996):
+        """Send a burst and check that the receiver gets as much as the rate allows, or everything if kbits is 0.
+
+        The model lets 16000 bytes through before the limit works.
+        """
+        self.number += 1
+        body = struct.pack(">HI", ETHERTYPE, 0xC0DE0000 + self.number).ljust(int(size) - 12, b"\x5a")
+        data = (self.address(to) + self.host_address(host) + body).hex()
+        start = self.simulated_time()
+        for _ in range(int(count)):
+            BuiltIn().run_keyword("Send Frame", data, f"testerId={self.testers[int(host)]}")
+        elapsed = self.simulated_time() - start
+        got = 0
+        while True:
+            try:
+                packet = BuiltIn().run_keyword("Wait For Outgoing Packet", "0.05", f"testerId={self.testers[int(receiver)]}")
+            except Exception:
+                break
+            got += body[:6] in packet["Bytes"]
+        allowed = min(int(count), (16000 + float(kbits) * 125 * elapsed) / (int(size) + 4)) if float(kbits) else int(count)
+        logger.info(f"{got} of {count} frames in {elapsed} s, allowed {allowed}")
+        assert abs(got - allowed) <= (3 if float(kbits) else 0), f"{got} of {count} frames in {elapsed} s, not {allowed}"
+        assert allowed < 0.8 * int(count) or not float(kbits), "the burst is too short to see the limit"
+
     # Settings pages
+
+    def port_should_be(self, ip, mac, port, *expected):
+        """Check link state and speed of a port on the status page, for example 'Up' and '1000M'."""
+        page = self.peer.get_web_page(ip, mac, "/status.cgi")
+        row = re.search(rf'<tr class="portID"[^>]*>(?:(?!</tr>).)*?name="port{port}".*?</tr>', page, re.S)
+        assert row, f"no row for port {port} in {page}"
+        cells = [value.strip() for value in re.findall(r'sel="[a-z]+">([^<]*)', row[0])]
+        assert all(value in cells for value in expected), f"port {port}: {cells}, not {expected}"
 
     def read_statistics(self, ip, mac, port):
         """Return bytes received, bytes sent and checksum errors of a port from the statistics page."""

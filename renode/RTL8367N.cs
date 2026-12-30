@@ -467,6 +467,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 var port = i;
                 ports[port].Received = frame => ReceiveFromPort(port, frame);
+                ports[port].LinkChanged = () => UpdateLink(port);
             }
             Reset();
         }
@@ -504,7 +505,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             else if(address >= PortStatus && address < PortStatus + PhyCount)
             {
-                value = LinkUp(address - PortStatus) ? PortUp1000Full : (ushort)0;
+                value = GetPortStatus(address - PortStatus);
             }
             else if(RTL8367N_Nic.Contains(address))
             {
@@ -573,7 +574,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             else if(IsPhyRegister(address))
             {
-                phy[(address >> 5) & 0x1f, address & 0x1f] = value;
+                WritePhy((address >> 5) & 0x1f, address & 0x1f, value);
             }
         }
 
@@ -593,7 +594,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             var address = CheckRegister(offset);
             if(IsPhyRegister(address))
             {
-                phy[(address >> 5) & 0x1f, address & 0x1f] = value;
+                WritePhy((address >> 5) & 0x1f, address & 0x1f, value);
             }
             registers[address] = value;
         }
@@ -623,7 +624,44 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public long Size => 0x20000;
 
-        private bool LinkUp(int port) => ports[port].LinkUp;
+        // Without a cable, or with the PHY powered down, there is no link
+        private bool LinkUp(int port) => ports[port].LinkUp && (phy[port, 0] & PhyPowerDown) == 0;
+
+        private void UpdateLink(int port)
+        {
+            if(!LinkUp(port))
+            {
+                forwarding.LinkDown(port);
+            }
+        }
+
+        private void WritePhy(int p, int r, ushort value)
+        {
+            this.Log(LogLevel.Debug, "PHY {0} register {1} = {2:x4}", p, r, value);
+            phy[p, r] = value;
+            if(r == 0)
+            {
+                UpdateLink(p);
+            }
+        }
+
+        // Bits 0-1 speed, 2 full duplex, 4 link, 7 negotiated.  The other end of the cable can do everything.
+        private ushort GetPortStatus(int p)
+        {
+            if(!LinkUp(p))
+            {
+                return 0;
+            }
+            var control = phy[p, 0];
+            var offers = phy[p, 4];
+            if((control & 0x1000) == 0)     // no negotiation
+            {
+                var forced = (control & 0x0040) != 0 ? 2 : (control & 0x2000) != 0 ? 1 : 0;
+                return (ushort)(0x10 | forced | ((control & 0x0100) != 0 ? 4 : 0));
+            }
+            var negotiated = (phy[p, 9] & 0x0200) != 0 ? 6 : (offers & 0x0100) != 0 ? 5 : (offers & 0x0080) != 0 ? 1 : (offers & 0x0040) != 0 ? 4 : 0;
+            return (ushort)(0x90 | negotiated);
+        }
 
         private ushort ReadPhy(int p, int r)
         {
@@ -641,6 +679,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private void ReceiveFromPort(int port, byte[] frame)
         {
+            if(!LinkUp(port))
+            {
+                return;
+            }
             Send(port, forwarding.Receive(port, frame));
         }
 
@@ -692,8 +734,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             if(write)
             {
-                phy[p, r] = registers[PhyWriteData];
-                this.Log(LogLevel.Debug, "PHY {0} register {1} = {2:x4}", p, r, phy[p, r]);
+                WritePhy(p, r, registers[PhyWriteData]);
             }
             else
             {
@@ -736,7 +777,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private const int PhyCount = 5, TableWords = 10, CpuPort = 7, L2Table = 4, L2Flush = 0x0a36, MibAddress = 0x1004, MibControl = 0x1005;
         private const int CpuControl = 0x121a, ChipReset = 0x1322, ClockSelect = 0x1336, PortStatus = 0x1352;
-        private const ushort PortUp1000Full = 0x0096;   // negotiated, link, full duplex, 1000 Mbit/s
+        private const int PhyPowerDown = 0x0800;
         private const int TableControl = 0x0500, TableAddress = 0x0501, TableWriteData = 0x0510, TableReadData = 0x0520;
         private const ushort PhyControl = 0x1f00, PhyStatus = 0x1f01, PhyAddress = 0x1f02, PhyWriteData = 0x1f03, PhyReadData = 0x1f04;
     }
