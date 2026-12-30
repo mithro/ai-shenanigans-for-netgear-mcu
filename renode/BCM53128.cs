@@ -491,7 +491,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             for(var i = 0; i < 4 && restore < commonEnd && (codeRam[restore] == 0x80 || codeRam[restore] == 0x02); i++)   // SJMP, LJMP
             {
                 restore = codeRam[restore] == 0x02 ? (codeRam[restore + 1] << 8) | codeRam[restore + 2]
-                    : restore + 2 + (sbyte)codeRam[restore + 1];
+                    : (restore + 2 + (sbyte)codeRam[restore + 1]) & 0xffff;
             }
             // The restore entry is MOV 1F,#n / MOV P1,#bank / RET
             var bank = restore < commonEnd && codeRam[restore] == 0x75 && codeRam[restore + 4] == P1 ? codeRam[restore + 5] : 0;

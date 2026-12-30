@@ -293,6 +293,7 @@ A receive handler returns 1 for a frame that is not for it and 2 for one it has 
 ### What is not modelled
 
 - VLAN membership, port states, mirroring and flood masks do not affect forwarding.
+- The GS108Ev2 simulation stops when asked for port status over NSDP (tag 0C00): that needs ROM entry BA99.
 - Every link is 1000 Mbit/s. Slot 346, which polls the PHYs, is called only by the ROM, so it never runs.
 - Frames to the switch's own address go to every port. The firmware does not write its
   address to the address table; perhaps the ROM or the chip does.

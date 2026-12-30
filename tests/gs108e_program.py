@@ -68,8 +68,8 @@ def add_handler(number, priority):
     return argument(handler(number), 0xFF) + r(r5=priority) + call(0xA138, pointer(0) + [0, 0])
 
 
-def send(frame, callback):
-    packet = pointer(FRAME) + [0, len(frame)] + [0] * 13
+def send(frame, callback, ports=0):
+    packet = pointer(FRAME) + [0, len(frame)] + [0] * 12 + [ports]
     return store(PACKET, packet) + store(FRAME, frame) + argument(PACKET) + call(
         0xD47B, pointer(callback, 0xFF) if callback else [0, 0, 0])
 
@@ -98,6 +98,7 @@ BITMAPS = (
     + bitmap(0xF349, 5) + LOG_R7 + bitmap(0xF349, 4) + LOG_R7                   # has 5: 1, has 4: 0
     + bitmap(0xF617, 0) + SHOW                                                  # remove 0: 20
     + store(OTHER, [0x03]) + bitmap(0xCF3C, 0, pointer(OTHER) + [1]) + SHOW     # OR 03: 23
+    + bitmap(0xCF3C, 0, pointer(OTHER) + [1]) + SHOW                            # OR 03 again: still 23
     + bitmap(0xCF3C, 0, pointer(OTHER) + [0]) + SHOW                            # copy: 03
 )
 MAPS = (
@@ -120,6 +121,7 @@ PROGRAMS = {
     "timer": argument(handler(1), 0xFF) + call(0xB6BF, pointer(0) + [0, 0, 0x07, 0xD0]) + LOG_R7
     + (argument(handler(1), 0xFF) + call(0xBFA6) + LOG_R7) * 2,
     "send": send(SENT_FRAME, SENT) + LOG_R7,
+    "send to port 3": send(SENT_FRAME, None, 0x04) + LOG_R7,
     "receive": add_handler(1, 1) + add_handler(2, 2) + argument(PACKET) + call(0xE378) + BACKGROUND,
     "receive after removal": add_handler(1, 1) + add_handler(2, 2) + argument(handler(2), 0xFF) + call(0xD274)
     + argument(PACKET) + call(0xE378) + BACKGROUND,
@@ -139,6 +141,8 @@ PROGRAMS = {
     # Things that must stop the CPU or be ignored with a warning
     "unknown operation": argument(BUFFER) + call(0xCF3C, pointer(BUFFER + 1) + [2] + pointer(BUFFER + 1) + [0]) + STEP,
     "two stops": call(0x7A46) + STEP + call(0xFCA5) + STEP,
+    # Jump to FCA5 with a return address of 0020, where write_rom_program puts a jump to before 0
+    "bad stack": [0x75, 0x41, 0x20, 0x75, 0x42, 0, 0x75, 0x81, 0x42, 0x02, 0xFC, 0xA5],
     "bad pointer": argument(BUFFER, 2) + call(0xF8A3) + STEP,
     "bad buffer": argument(0xFC00) + call(0xE378) + STEP,
     "bad PHY port": phy(0xDEF7, 0xFF, 2) + log_xdata(BUFFER) + log_xdata(BUFFER + 1),
@@ -158,6 +162,8 @@ def write_rom_program(path, name):
     place(0, [0x02, MAIN >> 8, MAIN & 255])
     if name != "no image":
         place(0x0E, b"UMHD")
+    if name == "bad stack":
+        place(0x20, [0x80, 0xA0])
     place(0x5B, [0x02, INTERRUPT >> 8, INTERRUPT & 255])
     # Tick counter, called by the stand-in: R4-R7 = 0, 0, 0, ++IRAM 30
     place(0x148, r(r4=0, r5=0, r6=0) + [0x05, 0x30, 0xAF, 0x30, 0x22])

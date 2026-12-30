@@ -104,6 +104,11 @@ Should Stop At A Bad Pointer
     Should Be True      ${executed.strip()} < 100
     Wait For Log Entry  generic pointer of type 02  timeout=0
 
+Should Stop With A Damaged Stack
+    Run Program         bad stack
+    Should Have Stopped At  fca5
+    Wait For Log Entry  ROM entry fca5 has no stand-in  timeout=0
+
 Should Stop At A Receive Buffer That Does Not Fit
     Run Program         bad buffer
     Should Have Stopped At  e378
@@ -172,7 +177,7 @@ Should Map Port Bitmaps One To One
 
 Should Change And Test Port Bitmaps
     Run Program         bitmaps
-    Results Should Be   0  0  0x21  1  1  0  0x20  0x23  0x03
+    Results Should Be   0  0  0x21  1  1  0  0x20  0x23  0x23  0x03
 
 Should Read The Chip Revision From The Switch Register
     Run Program         revision
@@ -198,6 +203,19 @@ Should Send A Packet And Call Back
     Results Should Be   0  0x63  0
     ${frame}=           Sent Frame
     Should Arrive At    ${port}  ${frame}
+
+Should Send Only To The Ports In The Packet
+    # The frame is a broadcast, which would go to every port without the bitmap
+    Load Program        send to port 3
+    ${port2}=           Create Network Interface Tester  sysbus.port2
+    ${port3}=           Create Network Interface Tester  sysbus.port3
+    Run For             0.01
+    Results Should Be   0
+    ${frame}=           Sent Frame
+    Should Arrive At    ${port3}  ${frame}
+    # Waiting for nothing needs a running emulation
+    Start Emulation
+    Nothing Should Arrive At  ${port2}
 
 Should Pass Packets To The Handlers In Order
     # Higher number first is an assumption of the model

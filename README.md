@@ -118,6 +118,7 @@ of the stand-in. See [docs/gs108e-hardware.md](docs/gs108e-hardware.md#renode-mo
 What does not work yet:
 
 - Most of the pages behind the GS105PE login, and logging in on the GS108E, have not been tested.
+- The GS108Ev2 simulation stops when asked for the port status over NSDP.
 - VLANs have no effect on forwarding in either model, and the GS105PE model does not learn
   MAC addresses.
 
