@@ -12,7 +12,14 @@ jobs:
   renode:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # "others" runs every test file that is not in NAMED, which must list the names used here
+        suites: [gs105pe-settings gs108e, gs105pe-switching hwtest, others]
     env:
+      NAMED: gs105pe-settings gs108e gs105pe-switching hwtest
+      SUITES: ${{ matrix.suites }}
       VERSION: 1.16.1
       SHA256: 00e113cdbd0f5354cf2f64bbe3f5a070d8958409542fca66e45ac97d982938c0
     steps:
@@ -33,9 +40,16 @@ jobs:
       - name: Run tests
         run: |
           . "$RUNNER_TEMP/venv/bin/activate"
-          "$RUNNER_TEMP/renode/renode-test" -j 3 -r "$RUNNER_TEMP/results" tests/*.robot
+          files=()
+          for file in tests/*.robot; do
+            name=$(basename "$file" .robot)
+            [[ " $NAMED " == *" $name "* ]] && job=$name || job=others
+            [[ " $SUITES " == *" $job "* ]] && files+=("$file")
+          done
+          printf '%s\n' "${files[@]}"
+          "$RUNNER_TEMP/renode/renode-test" -j 3 -r "$RUNNER_TEMP/results" "${files[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
-          name: test-results
+          name: test-results-${{ strategy.job-index }}
           path: ${{ runner.temp }}/results
