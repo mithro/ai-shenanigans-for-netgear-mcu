@@ -116,6 +116,20 @@ Should Keep Time And Store Settings
     Should Not Be In Log  past the end
     Should Not Be In Log  outside the range
 
+Should Reset The Chip And Keep The Flash
+    Create Serial Switch  clear first
+    Execute Command     emulation RunFor "0.001"
+    # A register, a RAM byte, and a flash byte that the 8051 has already cached
+    Command Should Give Number  cpu PeekCode 0x4000  0x5a
+    Execute Command     switchCore SetRegister 0x172e 0x5555
+    Execute Command     cpu WriteIram 0x70 0x12
+    Execute Command     sysbus WriteByte 0x02004000 0x33
+    Execute Command     switchCore Write 0x1322 1 0
+    Execute Command     emulation RunFor "0.001"
+    Command Should Give Number  switchCore GetRegister 0x172e  0
+    Command Should Give Number  cpu ReadIram 0x70  0
+    Command Should Give Number  cpu PeekCode 0x4000  0x33
+
 Should Boot Again After A Reset
     Create Firmware Switch  V1.6.0.17
     Create Terminal Tester  sysbus.uart  timeout=8

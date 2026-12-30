@@ -33,6 +33,15 @@ namespace Antmicro.Renode.Peripherals.CPU
             this.uart = uart;
             uart.StatusChanged = value => SerialPending = value;
             switchCore.Nic.InterruptChanged = value => OnGPIO(1, value);
+            switchCore.ChipResetRequested = () =>
+            {
+                // Renode resets the machine at the next synchronisation point.  Until then
+                // the 8051 must not go on: it runs "SJMP $" with interrupts off.
+                resetPending = true;
+                heldByte = 0;
+                sfr[IE] = 0;
+                machine.RequestReset();
+            };
             switchCore.ClockChanged = khz => ClockKhz = khz;
             ResetChip();
         }
@@ -46,7 +55,8 @@ namespace Antmicro.Renode.Peripherals.CPU
         private void ResetChip()
         {
             ClockKhz = RTL8367N_DefaultClockKhz;
-            code = null;
+            resetPending = false;
+            code = null;    // read again from the flash, which keeps its contents
             sfr[PSBANK] = 1;
             sfr[MAP_FLASH] = 1;
             writeEnabled = false;
@@ -61,6 +71,11 @@ namespace Antmicro.Renode.Peripherals.CPU
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         protected override byte FetchCode(ushort address)
         {
+            if(resetPending)
+            {
+                heldByte ^= 1;
+                return heldByte == 1 ? (byte)0x80 : (byte)0xfe;
+            }
             if(code == null)
             {
                 code = flash.ReadBytes(0, (int)flash.Size);
@@ -293,13 +308,15 @@ namespace Antmicro.Renode.Peripherals.CPU
         private byte[] code;
         private const uint RTL8367N_DefaultClockKhz = 62500;
         private bool writeEnabled;
+        private bool resetPending;
+        private int heldByte;
         private readonly MappedMemory flash;
         private readonly byte[] xdata;
         private readonly Miscellaneous.RTL8367N_Switch switchCore;
         private readonly UART.RTL8367N_UART uart;
         private readonly HashSet<int> reportedSfrs = new HashSet<int>();
 
-        private const byte FLASH_EXEC = 0x80, MPAGE = 0x92, GPIO_DIR = 0x93, GPIO_IN = 0x95, PSBANK = 0x96, MAP_FLASH = 0x97, SCON = 0x98, SBUF = 0x99;
+        private const byte FLASH_EXEC = 0x80, MPAGE = 0x92, GPIO_DIR = 0x93, GPIO_IN = 0x95, IE = 0xa8, PSBANK = 0x96, MAP_FLASH = 0x97, SCON = 0x98, SBUF = 0x99;
         private const byte FLASH_TCONF = 0x9e, REG_GO = 0xa0, REG_STATUS = 0xa1, NIC_GO = 0xb7, FLASH_CMD_R = 0xb1, FLASH_CMD = 0xb2, BANK_RET = 0xbb;
     }
 }
@@ -531,9 +548,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 if((value & 1) != 0)
                 {
-                    this.Log(LogLevel.Warning, "Chip reset requested at {0:x6}, not modelled", pc);
+                    this.Log(LogLevel.Info, "Chip reset requested at {0:x6}", pc);
+                    ChipResetRequested?.Invoke();
                 }
-                if((value & 0x20) != 0)
+                else if((value & 0x20) != 0)
                 {
                     Nic.Reset();
                 }
@@ -587,6 +605,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         // Called with the 8051 clock in kHz when the firmware selects it
         public Action<uint> ClockChanged { get; set; }
+
+        // Bit 0 of register 0x1322 resets the whole chip, including the 8051
+        public Action ChipResetRequested { get; set; }
 
         public RTL8367N_Nic Nic { get; }
 
