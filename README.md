@@ -4,8 +4,9 @@ Notes and firmware for cheap Netgear "Plus" switches that are managed by a small
 microcontroller, such as an 8051, instead of a processor that can run Linux.
 
 The aim is to understand the hardware and Netgear's firmware well enough to
-simulate these switches and, eventually, write open firmware for them. The
-GS105PE firmware already runs in a [simulation](#simulation).
+simulate these switches and write open firmware for them. The GS105PE firmware runs in a
+[simulation](#simulation), and so does the first [open firmware](firmware-open/). It has not
+run on a real switch yet.
 
 Much of the text was written with AI help, and the documents do not record any
 checks this project made on real hardware. Check anything important against the
@@ -35,6 +36,7 @@ There is no firmware for those here.
 | [gs105pe.md](gs105pe.md) | Ways to read the MAC address table of a GS105PE. Assumes the wrong chip, see below. |
 | [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) | GS105PE memory map, flash layout, registers and packet handling, with sources. |
 | [renode/](renode/), [tests/](tests/), [tools/](tools/) | The simulation, its tests, a flash image builder and a small 8051 disassembler. |
+| [firmware-open/](firmware-open/) | Open code for the GS105PE: hardware test programs and a minimal firmware. |
 | [PLAN.md](PLAN.md) | What is done and what comes next. |
 | [resources.md](resources.md) | Links to teardowns, reverse engineering, datasheets, security advisories and tools. |
 | [claude-analysis-2026-02-11.md](claude-analysis-2026-02-11.md) | AI-written overview of the hardware generations and firmware of the Plus range. |
@@ -118,7 +120,8 @@ What does not work yet:
 The simulation has not been compared with a real switch.
 [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) says which parts are inferred.
 
-Run the tests with `renode-test tests/*.robot`. They also run on every pull request.
+Run the tests with `renode-test tests/*.robot`. They need the SDCC compiler and make as well.
+They also run on every pull request.
 
 ## Related libraries
 

@@ -115,6 +115,28 @@ is set up, so it probably resets that block (I).
 loader writes 0x41, so the firmware runs at 62.5 MHz. It reads the field back to set
 timer 0 to a 5 ms tick.
 
+**Serial port.** 8N1 on the standard 8051 port with timer 2 as baud rate generator: T2CON is 0x34 and
+the reload value (CB:CA) is 65536 - clock / (32 * 57600). The loader rounds this to 0xffdf, which is
+59186 baud at 62.5 MHz (F).
+
+**First writes of the loader (F).** SFR B9 = 0 and BA = 0x80, PSBANK = 1, register 0x130c = 0x1470, 0x1336 =
+0x0041, SFR 8E (CKCON) = 0, SFR 97 = 0, then the serial port. What B9, BA and 0x130c do is not known.
+
+**PHY access.** Besides the direct way there is an indirect one: address (`0x2000 | phy << 5 | register`)
+in 0x1f02, then 1 to 0x1f00, wait until 0x1f01 is 0, result in 0x1f04 (P: `rtl8365mb.c`).
+
+## Reading the flash
+
+1. Wait until bit 0 of SFR 80 is 0.
+2. Put the flash command in B1, the address in AB, AA, A9 (high byte first) and the number of data bytes (up to 4)
+   in 9E. Bit 4 of 9E leaves out the address. Bit 3 selects a write command from B2 instead.
+3. Set bit 2 of SFR 80, wait for bit 0 again, and read AC to AF.
+
+SFR 9A is the mode and 9D the number of dummy cycles (P). The firmware reads the status with command 05 and
+9E = 0x11. It reads data with command BB (two data lines), 9A = 0x18 and 9D = 4. Before a write it sets 9A and 9D
+to 0 (F). RTLPlayground uses two more reads on the related RTL837x: data with command 0B, 9A = 0 and 9D = 8,
+and the JEDEC ID with command 9F, 9E = 0x13 and both at 0 (P).
+
 ## Reset button
 
 The firmware restores the factory settings and restarts the chip when GPIO 1 reads
@@ -171,7 +193,8 @@ RTLPlayground, at other addresses.
 | 0x1a0c | Write 1: received frame is done | F, P |
 | 0x1a0d | Write 1: transmit | F, P |
 | 0x1a0e, 0f | Interrupt status (write 1 to clear) and mask, bit 7 = received | F, I |
-| 0x1a15 | Bit 0: receiver on | I |
+| 0x1a15 | Bit 0: receiver on. The firmware writes 3 | I |
+| 0x1a16, 17, 48, 5c | Set to 1, 0, 4 and 1 before 0x1a15. Meaning not known | F |
 | 0x1a44, 45 | Last slot of the transmit ring (0x3fe) | I |
 | 0x1a46, 47 | Last slot of the receive ring (0x2ff, so 0x1800 bytes) | F, P |
 | 0x1a50, 51 | Slot of the next received frame | F |
@@ -209,8 +232,11 @@ snooping, and are not modelled.
 | 0x0a30 | Bits 0-2 number of ageing steps, 8-9 speed, 5 keep addresses when a link goes down. The firmware writes 0x0107 | F, P |
 | 0x0a31 | Ports without ageing | P |
 | 0x0a20-27 | Most addresses that a port may learn. Never written, assumed to be 0x840 after reset | P, I |
-| 0x0890-92 | Ports that get unknown unicast, multicast and broadcast | F, P |
-| 0x0a00 + 2 * n | Port states of filtering ID n, 2 bits per port: 0 disabled, 1 blocking, 2 learning, 3 forwarding. The firmware writes 0x03ff; the 8051's port is assumed to forward | F, P, I |
+| 0x0890-92 | Ports that get unknown unicast, unknown multicast and broadcast frames | F, P |
+| 0x0a00 + 2 * n | Port states of filtering ID (spanning tree instance) n, 2 bits per port, port 7 in bits 14-15: 0 disabled, 1 blocking, 2 learning, 3 forwarding. The firmware reads each register, sets ports 0-4 to forwarding one at a time, and does not touch port 7 | F, P |
+| | The simulation starts with all ports forwarding, because the 8051's port has to work | I |
+| 0x08a2 + port | Ports that this port may send to | F, P |
+| 0x1219 | Mask of CPU ports, 0x80 | F, P |
 
 Ageing takes about 6 minutes with these settings: the public table of times gives 44, 59 and 65
 seconds per step for speeds 0, 2 and 3, and speed 1 is interpolated (I).
@@ -291,6 +317,8 @@ Seen with V1.6.0.17, not checked with the others:
 
 ## Limits of the simulation
 
+- [firmware-open/README.md](../firmware-open/README.md#hardware-tests) lists programs that
+  check many of these guesses on a real switch.
 - A port has a link while something is attached to it and its PHY is on. The other end can
   do every speed. The speed is reported, but frames are not slowed down to it. Pull a cable
   with `sysbus.port1 Unplugged true`.

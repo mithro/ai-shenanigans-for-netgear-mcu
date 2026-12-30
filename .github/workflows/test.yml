@@ -25,6 +25,11 @@ jobs:
           tar -xzf renode.tar.gz -C "$RUNNER_TEMP/renode" --strip-components=1
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q -r "$RUNNER_TEMP/renode/tests/requirements.txt"
+      - name: Install SDCC
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sdcc
+          sdcc --version
       - name: Run tests
         run: |
           . "$RUNNER_TEMP/venv/bin/activate"
