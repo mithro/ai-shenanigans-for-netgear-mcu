@@ -40,6 +40,47 @@ Boot Firmware With DHCP
     ${found}=           Resolve Address  ${SWITCH_IP}
     Should Be Equal     ${found}  ${MAC}
 
+Timer Calls
+    [Documentation]     How often the firmware's timer with this period, in ticks of 1 ms, has been called.
+    [Arguments]         ${period}
+    ${tasks}=           Execute Command  cpu RomTasks
+    ${calls}=           Get Regexp Matches  ${tasks}  , (\\d+) calls every ${period} ticks  1
+    Should Not Be Empty  ${calls}
+    RETURN              ${calls}[0]
+
+Check Timers
+    [Documentation]     The timers run from the firmware's own tick counter, inside its main loop.
+    Execute Command     pause
+    Execute Command     emulation RunFor "3"
+    ${fast}=            Timer Calls  500
+    ${slow}=            Timer Calls  1000
+    Execute Command     emulation RunFor "4"
+    ${fast2}=           Timer Calls  500
+    ${slow2}=           Timer Calls  1000
+    ${difference}=      Evaluate  ${fast2} - ${fast}
+    Should Be True      7 <= ${difference} <= 9
+    ${difference}=      Evaluate  ${slow2} - ${slow}
+    Should Be True      3 <= ${difference} <= 5
+
+Check Network
+    [Arguments]         ${image}  ${model}  ${version}  ${port}
+    Boot Firmware With DHCP  ${image}  ${port}
+    FOR  ${i}  IN RANGE  20
+        Ping            ${SWITCH_IP}  ${MAC}
+    END
+    Run Keyword And Expect Error  *no ARP reply*  Resolve Address  192.168.77.51  tries=2
+    ${switch}=          Discover Switch
+    Should Be Equal     ${switch}[model]  ${model}
+    Should Be Equal     ${switch}[mac]  ${MAC}
+    Should Be Equal     ${switch}[ip]  ${SWITCH_IP}
+    Should Be Equal     ${switch}[firmware]  ${version}
+
+Check Web Page
+    ${page}=            Get Web Page  ${SWITCH_IP}  ${MAC}
+    Should Start With   ${page}  HTTP/1.
+    Should Contain      ${page}  <title>NETGEAR
+    Should Contain      ${page}  </html>
+
 *** Test Cases ***
 Should Stop At A ROM Entry Of Unknown Effect
     Create Switch       ${V3}
@@ -52,10 +93,33 @@ V3 Should Print Its Banner
     Wait For Line On Uart  GS108Ev3 Firmware
     Wait For Line On Uart  Version: 2.06.24.00
 
+V2 Should Print Its Banner
+    Boot Firmware       ${V2}
+    Wait For Line On Uart  GS108Ev2 Firmware
+    Wait For Line On Uart  Version: 1.00.12.00
+
+V3 Should Run Its Main Loop
+    Boot Firmware       ${V3}
+    Create Log Tester   2
+    Wait For Line On Uart  System IP
+    # The last two instructions of main: LCALL background pass, SJMP back
+    Execute Command     cpu AddHook 0x415d "self.InfoLog('main loop')"
+    Wait For Log Entry  main loop
+    Wait For Log Entry  main loop
+    Execute Command     cpu RemoveHooksAt 0x415d
+    Check Timers
+
+V2 Should Run Its Main Loop
+    Boot Firmware       ${V2}
+    Wait For Line On Uart  System IP
+    Check Timers
+    ${trace}=           Execute Command  cpu RomTrace
+    Should Contain      ${trace}  cab1 main loop: 1
+
 V3 Should Talk To The Network
-    Boot Firmware With DHCP  ${V3}
-    Ping                ${SWITCH_IP}  ${MAC}
-    ${switch}=          Discover Switch
-    Log                 ${switch}
-    ${page}=            Get Web Page  ${SWITCH_IP}  ${MAC}
-    Log                 ${page}
+    Check Network       ${V3}  GS108Ev3  2.06.24  1
+    Check Web Page
+
+V2 Should Talk To The Network
+    # This version has no web server
+    Check Network       ${V2}  GS108Ev2  1.00.12  8

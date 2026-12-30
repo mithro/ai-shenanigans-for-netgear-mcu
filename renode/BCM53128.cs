@@ -661,13 +661,15 @@ namespace Antmicro.Renode.Peripherals.CPU
         // Timers and tasks in use: function, argument, period in ms, calls so far
         public string RomTasks => string.Join("\n",
             timers.Select(x => $"timer {x} every {x.Period} ticks").Concat(tasks.Select(x => $"task {x}"))
-                .Concat(rxHandlers.Select(x => $"receive {x}, priority {x.Priority:x2}")));
+                .Concat(rxHandlers.Select(x => $"receive {x}, priority {x.Priority:x2}"))
+                .Concat(commands.Select(x => $"console command {(char)x.Argument.Address}: {x.Function.Address:x4}")));
 
         private void ResetRom()
         {
             timers.Clear();
             tasks.Clear();
             rxHandlers.Clear();
+            commands.Clear();
             rxBuffers.Clear();
             romFrames.Clear();
             romCalls.Clear();
@@ -719,6 +721,39 @@ namespace Antmicro.Renode.Peripherals.CPU
             RomUnknown(0xf553, "packet module setup before receive buffers");
             RomUnknown(0xc988, "last step of switch setup");
             RomUnknown(0xb8b3, "switch setup, returns a status", Succeed);
+            // v3 has its own versions of these two in the same slots, with the same arguments:
+            // destination in R1-R3, which is also the result, and the rest at fixed IRAM addresses
+            Rom(0xeab5, "memcpy", () =>
+            {
+                var source = new GenericPointer { Type = ReadIram(0x0b), Address = (ushort)((ReadIram(0x0c) << 8) | ReadIram(0x0d)) };
+                var length = (ReadIram(0x0e) << 8) | ReadIram(0x0f);
+                for(var i = 0; i < length; i++)
+                {
+                    WritePointer(PointerArgument, i, ReadPointer(source, i));
+                }
+                return true;
+            });
+            Rom(0xf1f9, "memset", () =>
+            {
+                var length = (ReadIram(0x1d) << 8) | ReadIram(0x1e);
+                for(var i = 0; i < length; i++)
+                {
+                    WritePointer(PointerArgument, i, R(5));
+                }
+                return true;
+            });
+            // v2 only.  The console itself is in the ROM, so its prompt and commands are not known
+            // and nothing answers on the serial port.
+            Rom(0xd37b, "add console command", () =>
+            {
+                commands.Add(new Callback { Argument = new GenericPointer { Address = R(7) }, Function = PointerArgument });
+                return true;
+            });
+            RomUnknown(0xf84a, "console setup");
+            RomUnknown(0x701e, "console setup, probably the ROM's own commands");
+            RomUnknown(0x704a, "console setup, probably the ROM's own commands");
+            RomUnknown(0x62fe, "console setup, probably the ROM's own commands");
+            RomUnknown(0x5b8d, "console setup, probably the ROM's own commands");
             Rom(0xb6bf, "add timer", () =>
             {
                 var argument = PopPointer();
@@ -898,6 +933,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         private readonly Stack<RomFrame> romFrames = new Stack<RomFrame>();
         private readonly List<Timer> timers = new List<Timer>();
         private readonly List<Callback> tasks = new List<Callback>();
+        private readonly List<Callback> commands = new List<Callback>();
         private readonly List<RxHandler> rxHandlers = new List<RxHandler>();
         private readonly Queue<ushort> rxBuffers = new Queue<ushort>();
         private bool romStopped;
