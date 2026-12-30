@@ -10,6 +10,9 @@ Every fact is marked:
 - **[I]** inferred.
 - **[M]** to be measured on the board.
 
+Resistor values, the 5 V limit for capacitors and the 60 V relay rating are engineering
+judgement [I], also where they are not marked.
+
 **OWNER** marks a step that needs the owner's explicit yes: any power change, every flash
 read or write, any soldering, holding or pulsing reset, and any signal sent into the switch.
 
