@@ -16,6 +16,8 @@ judgement [I], also where they are not marked.
 **OWNER** marks a step that needs the owner's explicit yes: any power change, every flash
 read or write, any soldering, holding or pulsing reset, and any signal sent into the switch.
 
+**Discharged** means: PoE and input capacitors below 5 V **and** the 3.3 V rail below about 0.3 V.
+
 ## Read this first
 
 1. **Never join the GS105PE's ground to the Pi.** It is powered only by PoE and its ground may sit
@@ -50,25 +52,29 @@ A floating injector can read 0 V to earth on a non-isolated board.
 
 Isolation check. PoE+ and PoE- are the two conductors after the bridge rectifier.
 
-1. Unplug everything. Measure each large capacitor; if it is above 5 V, discharge it through a 1 kΩ, 5 W
+1. Unplug everything. Measure each large capacitor and the 3.3 V rail; if not discharged, use a 1 kΩ, 5 W
    resistor with insulated clips, never a short circuit. Measure again.
 2. Measure resistance **and** diode mode, in **both polarities**, from board ground to PoE+ and PoE-, and
    from the 3.3 V rail to PoE+ and PoE-. Any conduction means not isolated.
 3. Find the barrier by eye: a transformer with separate windings, isolated feedback (optocoupler), and a
    continuous copper gap. Trace every PoE controller signal, such as T2P, that crosses it.
-4. **OWNER** Powered, nothing else connected, battery-powered meter, leads clipped on before power: measure board ground to PoE+ and to
-   PoE-, then repeat with 100 kΩ (rated at least 0.25 W and 100 V) across the meter. A voltage that stays steady means a
-   connection. One that collapses is only stray pick-up.
+4. **OWNER** Live test, battery-powered meter on DC volts, nothing else connected. Fit every clip with the board
+   unplugged and discharged; then power on, read, power off and discharge before moving a clip:
+   - meter alone, PoE+ to PoE-: must read about 48 V, or the test proves nothing
+   - meter **and** 100 kΩ (0.25 W, 100 V) together, board ground to PoE+
+   - the same, board ground to PoE-
 
-The board counts as isolated only if **all four** agree. Unclear means not isolated. The result is for
-information and for choosing test equipment: isolators stay in either case.
+   This is the only exception to the "keep clips away" rule below. **Never let a clip bridge PoE+ and PoE-.**
+
+The board counts as isolated only if steps 2 and 3 agree **and both** readings to board ground are below
+about 2 V [I]. If either is higher, or anything is unclear, it is not isolated. The isolators stay in either case.
 
 Rules while working:
 
 - Ethernet between the Pi and switch is transformer coupled. Use unshielded cable, so that
   the shield does not join the grounds.
 - Keep probes and clips away from the PoE section, the jacks' centre taps and ports 1, 2 and 5.
-  Before touching a board, unplug it and check that its capacitors are below 5 V.
+  Before touching a board, unplug it and check that it is discharged.
 - An earthed scope or bench supply also joins grounds. Use battery-powered or isolated equipment.
 - Never open or switch the mains side of an adapter or injector.
 - The GS108Ev3 comes with a power adapter [P: IG8]. Voltage, polarity and isolation: [M]. Use the
@@ -77,38 +83,54 @@ Rules while working:
 
 ## Isolated harness
 
-One harness design serves both switches. "Rail" is the switch's **own 3.3 V rail**. Its spare current is
-[M]; allow 30 mA [I]. Powering the switch side from the rail is the hardware interlock: with the
-switch off, the harness cannot drive it.
+One design serves both switches. The **RAIL lead takes 3.3 V from the switch** to run the switch side of the
+isolators. With the switch off, the harness therefore cannot drive it. **Never connect the Pi's 3.3 V or a bench
+supply to a RAIL lead that is attached to a switch** (method C is the one, last-resort exception).
 
 ```
-Pi 3.3 V -> [Pi side | isolator | switch side] <- switch's own rail
-                                  output enable: 10 kΩ to switch ground,
-                                  insulated toggle switch to the rail
+Pi 3.3 V -> [side 1 | isolator | side 2] <- RAIL lead <- switch's 3.3 V rail
+                                 EN2: 10 kΩ to SWITCH GROUND, toggle to RAIL
 ```
 
-| Signal | Part | Pi off, switch on | Switch off, Pi on | Extra |
-|---|---|---|---|---|
-| Serial TX, flash CS/CLK/DI, control SPI outputs | ISO7741 (**not** the F version) | Off if disabled; high if enabled | No supply on the switch side, so nothing to drive with | One toggle per group: TX, FLASH, CONTROL |
-| Serial RX, flash DO, control MISO | Reverse channel of the same part | No supply on the Pi side | Goes high | 1 kΩ in series at the Pi pin |
-| MDC, MDIO | ISO1640 | Released | Released | Side 1 to the Pi, side 2 to the switch; 4.7 kΩ pull-ups to each side's own supply; 100 Ω at the Pi |
-| Reset, button | One optocoupler each, transistor side on the switch | Released | Released | LED driven by the Pi through a resistor |
-| Target present | Optocoupler, LED on the rail | - | Reads "off" | For information only, not a safety function |
+| Group, one keyed connector each | Switch-side leads | Parts | Toggle |
+|---|---|---|---|
+| RESET | GROUND, reset, button | Toggle across the reset optocoupler; one optocoupler each | RESET: on = held low |
+| SERIAL | RAIL, GROUND, TX, RX | ISO7741 | TX |
+| FLASH | The clip: VCC as RAIL, GROUND, CS, CLK, DI, DO | ISO7741 | FLASH |
+| CONTROL | RAIL, GROUND, MDC, MDIO; or RAIL, GROUND and the four SPI lines | ISO7741, plus ISO1640 for MDIO | CONTROL |
 
-- The ISO7741 output goes high when its input side is unpowered, and its enable pin counts as **on** when left open
-  [P: ISO p.5, p.29]. So the 10 kΩ pull-down on the enable is essential. The ISO1640 releases its
-  lines when either supply is missing [P: ISO2 table 8-2].
-- Put a 4.7 kΩ pull-up on **each serial isolator input**, to that side's own supply: Pi TX to the Pi's 3.3 V, switch TX
-  to the rail. This overrides GPIO14's boot pull-down, so the line idles high.
-- Put 1 kΩ in series with the serial line into the switch, so that it cannot fight the button or T2P, and
-  33-100 Ω in the flash and control lines.
-- Tie unused isolator inputs to their own supply or ground.
-- **If the rail cannot supply the isolators:** use a separate isolated 3.3 V supply, but then put an
-  SN74LVC1G125 between the isolator and each switch pin. Power the buffer **from the rail**, and hold its
-  enable (active low) off with 10 kΩ **to the rail**; the toggle switch pulls it to ground. Pull its input up to
-  the **isolated supply**, not the rail, which that resistor would otherwise feed. This part has specified power-off protection (Ioff) [P: BUF p.10]; the 74LVC125A datasheet
-  specifies none, so do not use that here.
-- The switch side of the harness is at PoE potential. Insulate it, and use insulated toggles rated for 100 V.
+Build and test in stages: RESET and serial receive; FLASH; TX; CONTROL only for its own step. Plug in only the
+group in use. A meter shows whether the switch is on.
+
+| Line | Pi off, switch on | Switch off, Pi on |
+|---|---|---|
+| Into the switch, through ISO7741 | Toggle off: released. On: high | No supply, cannot drive |
+| Out of the switch, through ISO7741 | No supply, cannot drive | Pi sees high |
+| MDIO, through ISO1640 | Released | Released |
+| Reset, button | Released, unless the RESET toggle is on | Released |
+
+- **ISO7741, not the F version:** three channels from the Pi, one back. EN2 (switch side) has the 10 kΩ pull-down,
+  because an open enable pin counts as **on** [P: ISO p.5, p.29]. Tie EN1 to the Pi's 3.3 V. Tie unused inputs to
+  their own side's supply.
+- **Isolation:** at least 3 kV RMS for every part [I], and a clear gap of 5 mm or more [I] between the sides of each
+  breakout board: no copper, wire or shared ground across it.
+- **0.1 µF** on both supplies of every isolator, close to the pins [P: ISO p.34].
+- **Serial pull-ups, 4.7 kΩ, fitted on the harness:** Pi TX to side 1 supply, so that the line idles high with the Pi's
+  TX lead unplugged; switch TX to RAIL. **GS108E: leave out the one on pin 69** until it is proven to be a serial output.
+- **Series resistors:** 1 kΩ into the switch's serial input, so that it cannot fight the button or T2P; 1 kΩ at the Pi for
+  each line it receives; 33-100 Ω in flash and control lines.
+- **MDC** only ever goes to the switch, so it uses the ISO7741 channel of SPI SCK, chosen by a jumper on the Pi side,
+  with 4.7 kΩ to side 1 supply. With CONTROL off it puts no resistor on GS105PE pin 81, which is also the EN_EEE
+  strap: a 4.7 kΩ pull-up against a 4.7 kΩ strap to ground would give an undefined level.
+- **MDIO:** ISO1640 side 1 to the Pi through 100 Ω, side 2 to the switch, 4.7 kΩ to each side's supply; pull up its unused
+  channel too. It releases its lines when either supply is missing [P: ISO2 p.34]. Its low level on side 1 can be
+  0.71 V [P: ISO2 p.14], close to the Pi's 0.8 V limit: **test it on the bench first.**
+- **Optocouplers:** SFH617A-4, 5.3 kV [P: OC p.1], transistor side on the switch, 330 Ω from the GPIO to the LED (about
+  6 mA). Check that each holds 820 Ω to 3.3 V (about 4 mA) below 0.4 V.
+- **Rail current:** 30 mA for everything at once has no margin; one group needs about 10-15 mA [I, from P: ISO p.16].
+  Check the spare current: regulator rating minus measured load, or fit 100 Ω (0.25 W) from rail to ground before
+  power-on (33 mA) and see less than 50 mV droop [I]. **If the rail cannot supply it, stop and redesign.**
+- The switch side is at PoE potential. Insulate it, and use insulated toggles rated for 100 V.
 
 ## GS105PE (Realtek RTL8367N)
 
@@ -190,7 +212,6 @@ Consequences:
 - Keep the harness's TX switch off by default. Turn it on only after start, and off before the Pi
   shuts down. To catch the loader's prompt it must be on earlier: then leave ports 1 and 2 empty.
 - The loader expects key presses after GPIO 1 is enabled, so both uses seem to work together. [I]
-- To press the button from the Pi, use the harness's optocoupler, never a push-pull output.
 - How the button, the PoE signal and pin 54 are joined on the board: [M].
 
 ### Straps
@@ -257,8 +278,8 @@ datasheet does not support that for this chip.
 - **The datasheet marks 69 and 70 as NC, "do not connect"** [P: C p.137, p.140].
 - So: listen only at first. Look for activity with a high-impedance probe, then measure
   level and baud. [M] Leave a port linked, as the rate may depend on it.
-- The baud rate on the GS108Ev2/Ev3 could not be established from their update files. The chip's
-  64 KB ROM [P: C p.95] is not in them, and may do the set-up. [I]
+- Both images call the chip's ROM to set up the serial port **with 9600** [F, see [gs108e-hardware.md](gs108e-hardware.md)]. The
+  ROM is not in the update files, so the real rate is still [M].
 
 ### Reset
 
@@ -287,15 +308,16 @@ datasheet does not support that for this chip.
 GS105PE: 1 MB or 2 MB, not known which [M]. The firmware uses 0x1fc000 for its MAC address and
 0x1ff000 for settings [F], but a GS105Ev2 uses the same addresses with a 1 MB part, where the data
 ends up at 0xfc000 and 0xff000. Read the whole part. See [gs105pe-hardware.md](gs105pe-hardware.md). The GS108Ev3 image is 704 KB,
-so expect at least 1 MB there; GS108Ev2 at least 256 KB [I]. Part number, supply and package for
+and probably starts at flash 0x30000, so expect at least 1 MB there. The GS108Ev2 image is 256 KB and probably starts
+at 0x10000, so expect at least 512 KB [I, from [gs108e-hardware.md](gs108e-hardware.md)]. Part number, supply and package for
 all boards: [M]. A 1.8 V part must not be connected to the Pi.
 
 The switch chip is a bus master and will fight the Pi unless it is stopped. **Every method needs OWNER approval.**
 
 | Method | Good | Bad |
 |---|---|---|
-| **A. GS105PE serial viewer** | No flash wiring | Not available before serial transmit is proven (step 9). Slow. A typing error (`e` for `r`) can erase |
-| **B. Board powered normally, chip held in reset** | No back-powering | Only if the reset test (step 4) shows that the bus is released. PoE is live on the GS105PE |
+| **A. GS105PE serial viewer** | No flash wiring | Not available before serial transmit is proven (step 10). Slow. A typing error (`e` for `r`) can erase |
+| **B. Board powered normally, chip held in reset** | No back-powering | Only if the reset test (step 5) shows that the bus is released. PoE is live on the GS105PE |
 | **C. Board off, clip powers the flash** | No PoE present | Back-powers the whole 3.3 V rail; the chip may start and use the bus |
 | **D. Flash removed, read in a socket** | No conflict at all | Soldering |
 
@@ -304,20 +326,27 @@ The switch chip is a bus master and will fight the Pi unless it is stopped. **Ev
 **Method D** needs no harness: the removed chip connects straight to the Pi's SPI1 pins, 3.3 V and ground,
 with /WP and /HOLD tied to 3.3 V. The Pi must be off while the chip is fitted or removed.
 
-**Method B**
+**Method B.** The clip's VCC pin is the FLASH group's RAIL lead: it **takes** 3.3 V from the switch to run the isolator.
+Never feed it. RESET is a hand toggle, because software could
+release it in the middle of a read.
 
-1. Switch unplugged, capacitors below 5 V, Pi on.
-2. Hold reset low with the harness's **RESET switch**, a physical switch to switch ground. Not by software: a
-   crash or reboot would release it in the middle of a read.
-3. Fit the clip: ground, CS, CLK, DI, DO. **Leave its VCC wire disconnected.** /WP and /HOLD keep their
-   on-board pull-ups [M]. Wires under 15 cm, 1 MHz or less.
-4. Turn the FLASH switch on. **OWNER** power the switch.
-5. Identify and read as below.
-6. Power off, wait for below 5 V, turn FLASH off, remove the clip, and release RESET last.
-7. For the second read, repeat from step 1, refitting the clip.
+**FLASH on while the switch runs fights the chip and may crash it. RESET on first, RESET off last.**
+
+| Step | Switch | RESET | FLASH | TX | CONTROL |
+|---|---|---|---|---|---|
+| 1. Start the Pi. Unplug TX and CONTROL connectors | Off, discharged | off | off | off | off |
+| 2. Hold reset | Off | **on** | off | off | off |
+| 3. Fit the clip. /WP and /HOLD keep their on-board pull-ups [M] | Off | on | off | off | off |
+| 4. **OWNER** Power on. Rail 3.3 V, reset low? | **On** | on | off | off | off |
+| 5. Identify and read, as below | On | on | **on** | off | off |
+| 6. Finish | On | on | **off** | off | off |
+| 7. Power off, discharge, remove the clip | **Off** | on | off | off | off |
+| 8. Release reset | Off | **off** | off | off | off |
+
+Do all eight steps again for the second read. Clip wires under 15 cm, 1 MHz or less.
 
 **Method C** was done on a GS108v4, with the switch unplugged [P: N2]. Measure the rail's resistance first. Hold RESET on. Feed the
-clip's VCC from a bench supply set to 3.3 V and limited to about 100 mA, never from the Pi. Stop if
+flash's VCC pin from a bench supply set to 3.3 V and limited to about 100 mA, never from the Pi. Stop if
 the limit is reached or the clock pin moves before the Pi reads. On a GS105PE **the supply's negative must
 not be earthed**, unless isolation is proven. flashrom warns that a board can partly start this way [P: FR].
 
@@ -363,12 +392,11 @@ read-back test on a spare flash chip.
 | GS105PE | **Preferred:** turn off the port on a managed PoE switch. Otherwise a relay in the DC input of an isolated injector |
 | GS108E | Relay or high-side MOSFET in the adapter's DC lead |
 
-- **OWNER** for every power change, including the first one.
 - The relay must default to off, with a flyback diode or a module that has one. Its contacts must be rated for
   **at least 60 V DC at the load current**; an AC rating does not count. Never put mains on it.
 - Do not power either switch from the Pi, or the Pi from the switch.
 - Order on: Pi, then switch, then the harness's TX and CONTROL switches. Order off: the reverse.
-  Only a flash read differs, as described above.
+  Method B has its own order.
 
 ## Ethernet for traffic tests
 
@@ -399,12 +427,11 @@ Boot defaults: GPIO 0-8 pull up, the ones used here from 9 to 27 pull down [P: B
 | 9 | 21 | SPI0 MISO: control | - | 161 | Input |
 | 10 | 19 | SPI0 MOSI: control | - | 164 | CONTROL switch off |
 | 11 | 23 | SPI0 SCLK: control | - | 163 | CONTROL switch off |
-| 23 | 16 | MDC / SMI clock | 81 | 62 | Input |
+| 23 | 16 | MDC / SMI clock | 81 | 62 | CONTROL switch off |
 | 24 | 18 | MDIO / SMI data | 82 | 61 | Input |
 | 17 | 11 | Reset, via optocoupler | 80 | 17 | Low = released |
 | 27 | 13 | Button, via optocoupler | 54 | [M] | Low = released |
 | 22 | 15 | Power relay | yes | yes | Low = off |
-| 6 | 31 | Target 3.3 V present, low = on | yes | yes | High = "off" |
 | 3.3 V | 1, 17 | Isolators, Pi side only | - | - | - |
 | GND | 6, 9, 14, 20, 25, 30, 34, 39 | Isolators, Pi side only | - | - | - |
 
@@ -412,10 +439,8 @@ Why it is arranged this way:
 
 - **Flash on SPI1, control on SPI0.** The Pi's SPI1 driver has no clock-phase option [P: L6], so it cannot
   do mode 3, which the BCM53128 needs. Flash works in mode 0.
-- Use either SPI0 or MDC/MDIO for the GS108E, not both.
+- Use either SPI0 or MDC/MDIO for the GS108E, not both. They share one isolator.
 - Put external 10 kΩ pull-downs on GPIO 17, 22 and 27, so that reset, button and relay stay off.
-- The enables are hand switches, not GPIOs: a software fault cannot connect a signal.
-- MDC/MDIO have no switch. Leave those leads unplugged until the management bus step.
 - Do not wire the Pi's 3.3 V or 5 V pins to either board. A removed flash chip (method D) is the only exception.
 
 Boot settings:
@@ -440,10 +465,9 @@ On a Pi 5 the overlays, serial and SPI hardware differ: check again before using
 ## Parts
 
 - Raspberry Pi 4, its own supply, SD card
-- Three ISO7741 (not ISO7741F): serial, flash, control. One ISO1640 for MDC/MDIO
-- Three optocouplers; insulated toggle switches for RESET, TX, FLASH and CONTROL; insulated box
-- Only if the rail cannot supply the isolators: isolated 3.3 V supply and SN74LVC1G125 buffers
-- Resistors: 33-100 Ω, 1 kΩ, 4.7 kΩ, 10 kΩ, 100 kΩ (0.25 W, 100 V), 1 kΩ 5 W; jumpers
+- Three ISO7741 (not ISO7741F) and one ISO1640 on breakout boards with a clear gap; 0.1 µF capacitors, two per part
+- Two SFH617A-4 optocouplers; four insulated toggles; four different keyed connectors; insulated box
+- Resistors: 33-100 Ω, 100 Ω 0.25 W, 330 Ω, 820 Ω, 1 kΩ, 4.7 kΩ, 10 kΩ, 100 kΩ (0.25 W, 100 V), 1 kΩ 5 W; jumpers
 - SOIC-8 clip, and a socket that fits the flash; two spare flash chips of the same type
 - Relay with contacts rated at least 60 V DC; 3.3 V bench supply with floating output and current limit
 - Isolated 802.3at injector or managed PoE switch for the GS105PE
@@ -469,38 +493,45 @@ On a Pi 5 the overlays, serial and SPI hardware differ: check again before using
 
 **Board on, nothing else connected (OWNER)**
 
-- [ ] Isolation check, step 4
-- [ ] 3.3 V rail and its spare current; idle voltage of serial TX, RX, reset, flash and management pins
+- [ ] GS105PE: isolation check, step 4
+- [ ] 3.3 V rail and its spare current (see [harness](#isolated-harness)); idle voltage of serial TX, RX, reset, flash and management pins
 - [ ] GS105PE pin 54 at start and while running, on 802.3af and 802.3at sources
 - [ ] Serial bit time, both during the loader and the runtime
 - [ ] Normal supply current, for choosing the relay and limits
 
 ## Bring-up order
 
-Stop at the first unexpected result. Connect and disconnect leads only with the switch unplugged and its
-capacitors below 5 V. From step 3 on, every power-up needs the owner's yes, even where the step is not marked.
+Stop at the first unexpected result. Connect and disconnect leads only with the switch **unplugged and
+discharged**. From step 3 on, every power-up needs the owner's yes.
 
 1. Board off: inspect and measure.
-2. Test the harness alone, with a 3.3 V supply in place of the switch's rail. Check every line in each state:
-   Pi booting, running, shut down and unplugged; rail on and off. With the toggles off, every
-   switch-side line must be released. With the rail off, none may show a voltage. TX must never go low by itself.
+2. Test each harness group alone, **not attached to a switch**, with a bench supply on its RAIL lead. Check every line with the Pi
+   booting, running, shut down and unplugged, and with RAIL on and off. Toggles off: every switch-side line
+   released, apart from MDIO's pull-up. RAIL off: no switch-side line shows a voltage. TX must never go low by itself.
 3. **OWNER** Power the switch from its normal source and do the live measurements. Ports 1 and 2 empty.
-4. **OWNER** Reset test, with only the RESET switch, a scope and the test resistors connected, all fitted before power:
-   - One short pulse (100 ms or more). The switch must restart normally.
-   - Hold reset. Flash CS and CLK must be still, and 10 kΩ to ground, then to the rail, must move CS, CLK and DI.
-     Neither datasheet promises this.
-   - If either fails, or to avoid this test, use method D in step 5.
-5. **OWNER Back up the flash twice and compare**, with method B or D. Keep two copies.
-6. Serial receive only, TX switch off. Save a full start-up log.
-7. Ethernet on ports 3 and 4: link, web page, traffic. Read settings only.
-8. **OWNER** Reset from the Pi: one pulse through the optocoupler.
-9. **OWNER** Serial transmit. On the GS105PE, turn TX on after start and watch for an unwanted reset.
-   On the GS108E, only if pin 70 is proven to be a serial input.
-   Flash method A becomes possible only now. Never type `e` or `ev` in the viewer.
-10. **OWNER** Power control from the Pi.
-11. **OWNER** Management bus: GS108E first, as Linux supports it. Read the chip ID only.
-12. **OWNER** Strap changes, then DSA tests.
-13. **OWNER** Flash writing: first on a spare chip, then the unmodified backup, then changed images.
+4. **OWNER** Switch unplugged and discharged: attach the RAIL, SWITCH GROUND, RESET and serial leads, soldering if needed.
+   The clip brings its own. Check for shorts between RAIL, GROUND and each neighbour. Leave the SERIAL connector unplugged.
+5. **OWNER** Reset test. Each letter is a separate power cycle, with everything fitted before power-on:
+   - (a) RESET connector and scope only. One pulse of 100 ms or more: the switch restarts normally.
+   - (b) RESET on, then power on: flash CS and CLK stay still.
+   - (c) As (b), with 10 kΩ from each of CS, CLK and DI to ground. Note the voltages.
+   - (d) As (b), with the same resistors to the rail. Note the voltages.
+
+   Pass if **each** line differs by more than about 0.5 V between (c) and (d) [I]; a driven line moves only tens of mV. A
+   board pull-up makes the swing smaller: 4.7 kΩ leaves about 1 V, and below about 1.8 kΩ even a released line fails. Neither
+   datasheet promises release. If it fails, or to avoid this test, use method D.
+6. **OWNER** **Back up the flash twice and compare**, with method B or D. Keep two copies.
+7. **OWNER** Serial receive only, TX off. Save a full start-up log.
+8. **OWNER** Ethernet on ports 3 and 4: link, web page, traffic. Read settings only.
+9. **OWNER** Reset from the Pi: one pulse through the optocoupler.
+10. **OWNER** Serial transmit. On the GS105PE, turn TX on after start and watch for an unwanted reset.
+    On the GS108E, only if pin 70 is proven to be a serial input.
+    Flash method A becomes possible only now. Never type `e` or `ev` in the viewer.
+11. **OWNER** Power control from the Pi.
+12. **OWNER** Management bus: GS108E first, as Linux supports it. On the GS105PE, check the pin 81 strap and turn CONTROL
+    on only after start. Read the chip ID only.
+13. **OWNER** Strap changes, then DSA tests.
+14. **OWNER** Flash writing: first on a spare chip, then the unmodified backup, then changed images.
 
 ## Recovery from a bad flash
 
@@ -513,8 +544,9 @@ capacitors below 5 V. From step 3 on, every power-up needs the owner's yes, even
 5. No backup (GS105PE): `tools/mkflash.py` can build an image from the published loader and runtime. Pick the
    loader that matches the chip ("-VB" or not) and pass the MAC address from the label with `--mac`; it is stored at 0x1fc000. The
    image is 2 MB and does not fit a 1 MB part: check the fitted part first. Settings return to defaults. **OWNER** Writing it. [I]
-6. No backup (GS108E): the update file is not proven to be a full flash image. Do not write to a GS108E
-   without a verified backup.
+6. No backup (GS108E): **the update file is not a full flash image.** It probably belongs at 0x10000 (v2) or 0x30000 (v3), below
+   which are a loader that Netgear does not publish and factory data [I, [gs108e-hardware.md](gs108e-hardware.md)]. Never write to a
+   GS108E without a verified backup.
 
 ## Sources that disagree
 
@@ -542,7 +574,7 @@ capacitors below 5 V. From step 3 on, every power-up needs the owner's yes, even
 - **TI**: [SLUA469](https://www.ti.com/lit/pdf/slua469), isolated and non-isolated PoE devices
 - **PD**: [TPS23750](https://www.ti.com/lit/gpn/tps23750), an example PoE controller. The GS105PE's part is not known
 - **ISO**: [ISO7741](https://www.ti.com/lit/gpn/iso7741); **ISO2**: [ISO1640](https://www.ti.com/lit/gpn/iso1640);
-  **BUF**: [SN74LVC1G125](https://www.ti.com/lit/gpn/sn74lvc1g125); compare [SN74LVC125A](https://www.ti.com/lit/gpn/sn74lvc125a)
+  **OC**: [SFH617A](https://www.vishay.com/docs/83740/sfh617a.pdf)
 - **FR**: [flashrom, in-system programming](https://www.flashrom.org/user_docs/in_system.html)
 - **Pi**: [Raspberry Pi hardware](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html); overlays: [README](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README)
 - **CFG**: [config.txt format](https://www.raspberrypi.com/documentation/computers/config_txt.html)
