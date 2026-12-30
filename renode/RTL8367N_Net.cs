@@ -148,7 +148,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             var l3 = tagged ? 18 : 14;
             var isIp = Word(frame, l3 - 2) == 0x0800;
-            var l4 = l3 + (isIp ? (frame[l3] & 0xf) * 4 : 0);
+            var l4 = l3 + (isIp ? (Byte(frame, l3) & 0xf) * 4 : 0);
             switch(type)
             {
             case 1: case 2: case 3:         // destination MAC, last two bytes first
@@ -171,7 +171,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             // Field selectors: format << 8 | offset
             var selector = registers[Selectors + type - 0x40];
             var offset = selector & 0xff;
-            var hasPorts = frame[l3 + 9] == 6 || frame[l3 + 9] == 17;
+            var hasPorts = Byte(frame, l3 + 9) == 6 || Byte(frame, l3 + 9) == 17;
             switch(selector >> 8)
             {
             case 0:     // the first two are the TCP/UDP source and destination port
@@ -184,6 +184,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 return 0;
             }
         }
+
+        private static int Byte(byte[] data, int offset) => offset < data.Length ? data[offset] : 0;
 
         private static int Word(byte[] data, int offset)
         {
@@ -253,6 +255,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 break;
             default:
                 registers[address - Base] = value;
+                if(address >= TxLast && address <= RxLast + 1)
+                {
+                    transmitSlot = -1;  // the ring has moved
+                }
                 break;
             }
             UpdateInterrupt();
@@ -320,12 +326,17 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             var first = RxSlots * 8;
             var size = TxSlots * 8;
+            if(size <= 0)
+            {
+                this.Log(LogLevel.Warning, "Transmit without a transmit ring");
+                return;
+            }
             var start = TxSlot * 8 - first;
             Func<int, byte> at = i => buffer[first + (start + i) % size];
             var length = (at(6) << 8) | at(7);
-            if(length + 8 > size)
+            if(length < 14 || length + 8 > size)
             {
-                this.Log(LogLevel.Warning, "Transmit length {0} is larger than the ring", length);
+                this.Log(LogLevel.Warning, "Transmit length {0} is not possible", length);
                 return;
             }
             var frame = Enumerable.Range(8, length).Select(at).ToArray();
