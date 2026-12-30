@@ -106,6 +106,8 @@ Also checked, with V1.4.0.2, V1.5.0.5 and V1.6.0.17 but not every version for ev
 - Logging in to the web pages and changing the name, address and password.
 - Restarting, with the settings kept, and restoring the factory settings.
 - Updating from one version to another by TFTP.
+- Switching between ports as set in the web pages: address learning, port-based and 802.1Q
+  VLANs, statistics, mirroring, port settings, rate and storm limits.
 
 Settings and updates are lost when you quit Renode, because nothing writes them back to
 `flash.bin`.
@@ -121,8 +123,8 @@ What does not work yet:
 
 - Most of the pages behind the GS105PE login, and logging in on the GS108E, have not been tested.
 - The GS108Ev2 simulation stops when asked for the port status over NSDP.
-- VLANs have no effect on forwarding in either model, and the GS105PE model does not learn
-  MAC addresses.
+- VLANs have no effect on forwarding on the GS108E.
+- Loop detection, IGMP snooping and priorities are missing.
 
 The simulation has not been compared with a real switch.
 [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) says which parts are inferred.
