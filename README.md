@@ -69,6 +69,9 @@ Load it at address 0x1000, not 0, or every jump target will be wrong. Only the f
 GS108E files have no separate header and are also banked.
 
 The loader files supplied with GS105PE V1.5.0.4 do not have the 20-byte header.
+There are two different ones, and the wrong one makes a switch inoperable. Read
+[the warning](docs/gs105pe-hardware.md#two-loaders-do-not-mix-them-up) before using them on a
+real switch.
 
 ## Simulation
 
@@ -83,11 +86,20 @@ python3 tools/mkflash.py firmware/GS105PE/GS105PE_V1.5.0.4/GS105PE_loader_V1.4.0
 renode -e '$flash=@flash.bin; include @renode/gs105pe.resc; showAnalyzer uart; start'
 ```
 
+This opens a window with the switch's serial console, so it needs a graphical desktop. After a
+few seconds the console prints `RunTime Kernel Starting` and a list of `sal_..._restore()...OK`
+lines. Nothing is connected to the switch ports here;
+[tests/gs105pe-network.robot](tests/gs105pe-network.robot) shows how to talk to the firmware
+over the simulated network.
+
 What works, for all 10 GS105PE versions:
 
-- The firmware starts and stores its settings in the simulated flash.
+- The firmware starts.
 - It gets an address by DHCP and answers ARP, ping and Netgear's discovery protocol (NSDP).
 - It serves its web login page.
+
+V1.6.0.17 is also checked to store its settings in the simulated flash. They are lost when you
+quit Renode, because nothing writes them back to `flash.bin`.
 
 What does not work yet:
 
