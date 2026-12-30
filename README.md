@@ -103,6 +103,8 @@ Also checked, with V1.4.0.2, V1.5.0.5 and V1.6.0.17 but not every version for ev
 - Logging in to the web pages and changing the name, address and password.
 - Restarting, with the settings kept, and restoring the factory settings.
 - Updating from one version to another by TFTP.
+- Switching between ports as set in the web pages: address learning, port-based and 802.1Q
+  VLANs, statistics, mirroring, port settings, rate and storm limits.
 
 Settings and updates are lost when you quit Renode, because nothing writes them back to
 `flash.bin`.
@@ -110,7 +112,7 @@ Settings and updates are lost when you quit Renode, because nothing writes them 
 What does not work yet:
 
 - Most of the pages behind the login have not been tested.
-- VLANs and MAC address learning are missing.
+- Loop detection, IGMP snooping and priorities are missing.
 - There is no model of the GS108Ev2 or GS108Ev3.
 
 The simulation has not been compared with a real switch.
