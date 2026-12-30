@@ -233,7 +233,9 @@ datasheet does not support that for this chip.
 
 ## Reading and writing the SPI flash
 
-GS105PE: 1 MB layout, see [gs105pe-hardware.md](gs105pe-hardware.md). The GS108Ev3 image is 704 KB,
+GS105PE: expect 2 MB, because the firmware keeps its MAC address at 0x1fc000 and settings at
+0x1ff000 [F]. The size itself is inferred: a 1 MB part would behave the same if it ignores the top
+address bit [I]. Read the whole part. See [gs105pe-hardware.md](gs105pe-hardware.md). The GS108Ev3 image is 704 KB,
 so expect at least 1 MB there; GS108Ev2 at least 256 KB [I]. Part number, supply and package for
 all boards: [M]. A 1.8 V part must not be connected to the Pi.
 
@@ -422,8 +424,8 @@ Stop at the first unexpected result.
    **OWNER** Write **that unit's own backup**, read back and compare, then start.
 4. Swap in a spare flash chip holding the backup if the original does not verify.
 5. No backup (GS105PE): `tools/mkflash.py` can build an image from the published loader and runtime. Pick the
-   loader that matches the chip ("-VB" or not) and set the MAC address from the label at 0xfc000. Settings
-   return to defaults. [I]
+   loader that matches the chip ("-VB" or not) and pass the MAC address from the label with `--mac`; it is stored at 0x1fc000. The
+   image is 2 MB: compare that with the fitted part first. Settings return to defaults. **OWNER** Writing it. [I]
 6. No backup (GS108E): the update file is not proven to be a full flash image. Do not write to a GS108E
    without a verified backup.
 
