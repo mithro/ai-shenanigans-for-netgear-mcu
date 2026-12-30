@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 /build/
 flash.bin
+/firmware-open/build/

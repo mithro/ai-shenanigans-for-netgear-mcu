@@ -33,9 +33,14 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
    unknown effect and are skipped. Next: port status over NSDP (ROM entry BA99 in
    v2), link polling (slot 346), VLANs, the web login, and a decision on reading
    the ROM from a real switch to check the guesses.
-7. **Hardware comparison tests**: small 8051 programs that print results over
-   the serial port and run the same way in Renode and on a real switch.
-8. **Open firmware**: minimal firmware built with SDCC, developed in Renode.
+7. **Hardware comparison tests**: written, waiting for hardware. Nine small 8051
+   programs in `firmware-open/hwtest/` print results over the serial port, and
+   `tools/hwtest.py` compares them with the simulation (`tests/hwtest.robot`).
+   Next: run them on a real switch and correct the model.
+8. **Open firmware**: started in `firmware-open/switch/`, built with SDCC. In Renode
+   it has a serial console, link status and register access, and answers ARP and ping
+   (`tests/open-firmware.robot`). Next: PHY set-up, LEDs, reset button, DHCP,
+   VLANs, and a safe way to load it without removing Netgear's loader.
 9. **Raspberry Pi wiring**: serial, SPI flash (with the switch held in reset),
    reset, power control, and the management bus. Preparation only for now.
 
@@ -44,4 +49,4 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 - Nothing is flashed, changed or power cycled on a real switch without Tim's yes.
 - Behaviour that is inferred rather than documented is marked in the code and docs.
 - Tests run on every pull request, and locally with
-  `renode-test tests/*.robot` (about 10 minutes).
+  `renode-test tests/*.robot` (about 10 minutes). They need SDCC.
