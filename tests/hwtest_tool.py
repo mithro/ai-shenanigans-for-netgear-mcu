@@ -42,6 +42,7 @@ CASES = [
     ("test missing", GOOD[: GOOD.index("BEGIN clock")] + "HWTEST DONE timeouts 0\n", ["clock: MISSING"], 1),
     ("cut off", UNFINISHED, ["stops before the end", "no complete HWTEST DONE"], 2),
     ("timeouts", GOOD.replace("timeouts 0", "timeouts 3"), ["timeouts: hardware 3, simulation 0"], 1),
+    ("timeout between tests", GOOD.replace("BEGIN one", "TIMEOUT outside a result\nBEGIN one"), [], 0),
     ("finished twice", GOOD + GOOD, [], 0),
     ("restarted", UNFINISHED + GOOD, ["started 2 times and finished 1 times"], 1),
     ("restarted after a good run", GOOD + UNFINISHED, ["started 2 times and finished 1 times"], 1),
@@ -92,6 +93,7 @@ def check_image_builder(program, directory):
     assert result.returncode == 0, result.stderr
     with open(path["out"], "rb") as f:
         image = f.read()
+    os.remove(path["out"])      # an overlay does not replace a file
     changed = [i for i in range(0x100000) if image[i] != dump[i]]
     markers = {a + i for a in (0x4000, 0x10000, 0x1C000, 0x28000) for i in range(6)}
     assert len(image) == len(dump) and all(i < 0x4000 or i in markers for i in changed), "the overlay changed too much"
@@ -110,3 +112,20 @@ def check_image_builder(program, directory):
         result = run(*arguments)
         assert result.returncode != 0 and text in result.stderr and "Traceback" not in result.stderr, \
             f"{arguments}: expected '{text}', got {result.stderr}"
+
+    # Neither the dump nor any other file may be overwritten, also not through a link
+    link = os.path.join(directory, "link")
+    os.symlink(path["dump"], link)
+    with open(program, "rb") as f:
+        code = f.read()
+    for arguments, text in (
+            (("--overlay", path["dump"], program, path["dump"]), "is the same file"),
+            (("--overlay", path["dump"], program, link), "is the same file"),
+            (("--overlay", path["dump"], program, path["short"]), "must be a new file"),
+            ((program, program), "is the same file"),
+    ):
+        result = run(*arguments)
+        assert result.returncode != 0 and text in result.stderr, f"{arguments}: expected '{text}', got {result.stderr}"
+    for name, content in ((path["dump"], dump), (path["short"], dump[:-1]), (program, code)):
+        with open(name, "rb") as f:
+            assert f.read() == content, f"{name} was overwritten"

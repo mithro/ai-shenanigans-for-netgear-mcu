@@ -41,16 +41,28 @@ void end_line(void)
     put_text("\n");
 }
 
+// A timeout that belongs to no result gets its own line.  BEGIN and END lines hold only a name.
+static void report_other_timeouts(void)
+{
+    if(timeouts != reported_timeouts)
+    {
+        reported_timeouts = timeouts;
+        put_text("TIMEOUT outside a result\n");
+    }
+}
+
 static void run(const __code char *name, void (*test)(void))
 {
     test_name = name;
+    report_other_timeouts();
     put_text("BEGIN ");
     put_text(name);
-    end_line();
+    put_text("\n");
     test();
+    report_other_timeouts();
     put_text("END ");
     put_text(name);
-    end_line();
+    put_text("\n");
 }
 
 // The Makefile sets PROGRAM to the name, and TESTS to RUN(name) for each test in it

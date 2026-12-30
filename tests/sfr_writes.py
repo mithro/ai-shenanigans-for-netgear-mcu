@@ -9,9 +9,11 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 from dis8051 import dis  # noqa: E402
+from mkopen import parse_hex  # noqa: E402
 
 # The linker's areas that hold instructions, not constants
 AREAS = ["HOME", "GSINIT0", "GSINIT1", "GSINIT2", "GSINIT3", "GSINIT4", "GSINIT5", "GSINIT", "GSFINAL", "CSEG"]
+CONSTANTS = ["CONST", "XINIT", "CABS"]
 BYTE = re.compile(r"(?:(?:MOV|ORL|ANL|XRL|INC|DEC|POP|DJNZ) |XCH A,)([0-9a-f]{2})(?:,|$)")
 BIT = re.compile(r"(?:(?:CLR|SETB|CPL|JBC) ([0-9a-f]{2})\.\d|MOV ([0-9a-f]{2})\.\d,C)")
 
@@ -24,6 +26,11 @@ def sfr_writes(name):
     assert symbols.get(("l", "CSEG")), f"{name}.map has no code area"
     with open(name + ".bin", "rb") as f:
         image = f.read()
+    # A new or renamed area must not be skipped silently
+    known = sum(symbols.get(("l", area), 0) for area in AREAS + CONSTANTS)
+    with open(name + ".ihx") as f:
+        _, used = parse_hex(f.read())
+    assert known >= used, f"{name}: the known areas have {known} bytes, the program has {used}"
     for area in AREAS:
         pc = symbols.get(("s", area), 0)
         end = pc + symbols.get(("l", area), 0)

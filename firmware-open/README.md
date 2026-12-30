@@ -85,7 +85,8 @@ The programs contain no command that writes or erases the flash, do not write th
 | All: 8051 | CPU, timer and serial SFRs (88-8E, 98, 99, C8, CA-CD), page register 92, PSBANK (96), SFR 97, B9, BA |
 | All: switch registers | 0x130c = 0x1470 and 0x1336 = 0x0041, as Netgear's loader does |
 | All: XDATA | Variables from address 0, and saved SFRs at 0x3f00-0x3f24 |
-| bankstack | BB, up to 32 times without reading it back |
+| bankstack | BB, up to 32 times without reading it back; PSBANK = 2 and 3 |
+| psbank | PSBANK = 0-5, 3F, 40, 41, 80 and 82. The meaning of bits 6 and 7 is not known |
 | ids | 0x13c2 = 0x0249 (unlocks the chip number, as in Linux's `rtl8365mb.c`), then 0. 0x1f02 and 0x1f00, to read PHY registers |
 | flash | The flash controller, SFRs 80, 9A, 9D, 9E, A9-AB and B1, for commands 9F, 05 and 0B |
 | mapflash | SFR 97 = 1, PSBANK = 2, XDATA 0x4000-0x4005 |

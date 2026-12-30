@@ -10,6 +10,7 @@ does not replace is kept, such as the MAC address and the settings.  --size fill
 rest of the flash with ff instead, which is only for the simulation.
 """
 import argparse
+import os
 import sys
 import zlib
 
@@ -95,6 +96,12 @@ def main():
     if a.overlay and a.mac:
         p.error("--mac cannot be used with --overlay, which keeps the switch's own address")
     try:
+        # The dump may be the only copy of the switch's loader and MAC address
+        for source in (a.overlay, a.input):
+            if source and os.path.exists(a.output) and os.path.samefile(a.output, source):
+                raise ValueError(f"the output {a.output} is the same file as {source}")
+        if a.overlay and os.path.exists(a.output):
+            raise ValueError(f"{a.output} exists; with --overlay the output must be a new file")
         dump = None
         if a.overlay:
             with open(a.overlay, "rb") as f:
@@ -102,7 +109,7 @@ def main():
         with open(a.input, encoding="ascii") as f:
             code, used = parse_hex(f.read())
         image = build(code, a.size, a.mac, dump)
-        with open(a.output, "wb") as f:
+        with open(a.output, "xb" if a.overlay else "wb") as f:
             f.write(image)
     except (OSError, ValueError) as e:
         sys.exit(f"mkopen: {a.input}: {e}")
