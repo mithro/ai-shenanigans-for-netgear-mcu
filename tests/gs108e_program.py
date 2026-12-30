@@ -8,7 +8,7 @@ Each program appends result bytes to XDATA from 0x100 on; their number is in IRA
 """
 
 RESULTS, COUNT = 0x100, 0x31
-MAIN, HANDLERS, SENT, LOG, INTERRUPT = 0x400, 0x200, 0x240, 0x280, 0x300
+MAIN, HANDLERS, SENT, LOG, INTERRUPT = 0x400, 0x200, 0x250, 0x280, 0x300
 STACK = 0x1000          # Keil's stack in XDATA; its pointer is in IRAM 22/23
 BUFFER, PACKET, FRAME = 0x3000, 0x2000, 0x2100
 TARGET_MAC = bytes.fromhex("020000000055")
@@ -55,6 +55,11 @@ def write_switch(page, register, value):
         0xC731, pointer(BUFFER) + [len(value)])
 
 
+def read_switch(page, register, length):
+    code = r(r5=page, r3=register) + call(0xC602, pointer(BUFFER) + [length])
+    return code + [x for i in range(length) for x in log_xdata(BUFFER + i)]
+
+
 def handler(number):
     return HANDLERS + 0x10 * number
 
@@ -78,6 +83,29 @@ def map_port(port):
     return r(r6=0, r7=port) + argument(BUFFER) + call(0xF186, pointer(BUFFER + 1)) + LOG_R7 + log_xdata(BUFFER + 1)
 
 
+def bitmap(entry, port=0, stack=()):
+    """Call an entry with the bitmap at BUFFER and a port in R4, R5."""
+    return r(r4=0, r5=port) + argument(BUFFER) + call(entry, stack)
+
+
+SHOW = log_xdata(BUFFER)
+OTHER = BUFFER + 1
+BITMAPS = (
+    store(BUFFER, [0xFF]) + bitmap(0xF8A3) + SHOW                               # clear: 00
+    + bitmap(0xF7EF) + LOG_R7                                                   # any port? 0
+    + bitmap(0xF677, 0) + bitmap(0xF677, 5) + SHOW                              # add 0 and 5: 21
+    + bitmap(0xF7EF) + LOG_R7                                                   # any port? 1
+    + bitmap(0xF349, 5) + LOG_R7 + bitmap(0xF349, 4) + LOG_R7                   # has 5: 1, has 4: 0
+    + bitmap(0xF617, 0) + SHOW                                                  # remove 0: 20
+    + store(OTHER, [0x03]) + bitmap(0xCF3C, 0, pointer(OTHER) + [1]) + SHOW     # OR 03: 23
+    + bitmap(0xCF3C, 0, pointer(OTHER) + [0]) + SHOW                            # copy: 03
+)
+MAPS = (
+    store(BUFFER, [0x21]) + bitmap(0xF792, 0, pointer(OTHER)) + log_xdata(OTHER)    # user to chip bitmap: 21
+    + bitmap(0xF9A0, 0x42) + SHOW                                                   # chip to user bitmap: 42
+    + bitmap(0xF8F9, 6) + LOG_R7 + SHOW + log_xdata(OTHER)                          # port 6: 0, unit 0, 6
+)
+
 FOREVER = [0x80, 0xFE]
 # INC XDATA 10 ; SJMP back
 COUNT_UP = [0x90, 0x00, 0x10, 0xE0, 0x04, 0xF0, 0x80, 0xF8]
@@ -93,6 +121,17 @@ PROGRAMS = {
     + (argument(handler(1), 0xFF) + call(0xBFA6) + LOG_R7) * 2,
     "send": send(SENT_FRAME, SENT) + LOG_R7,
     "receive": add_handler(1, 1) + add_handler(2, 2) + argument(PACKET) + call(0xE378) + BACKGROUND,
+    "receive after removal": add_handler(1, 1) + add_handler(2, 2) + argument(handler(2), 0xFF) + call(0xD274)
+    + argument(PACKET) + call(0xE378) + BACKGROUND,
+    # Handler 3 returns 2: it has used the packet
+    "receive and use": add_handler(1, 1) + add_handler(3, 3) + argument(PACKET) + call(0xE378) + BACKGROUND,
+    "links": bitmap(0xF6D6, 3) + LOG_R7 + SHOW + bitmap(0xF6D6, 4) + LOG_R7 + SHOW,
+    # Write entry 5 of the VLAN table, read entry 6, then entry 5
+    "VLAN table": write_switch(5, 0x81, [0, 5]) + write_switch(5, 0x83, [0, 0, 0x12, 0x34]) + write_switch(5, 0x80, [0x80])
+    + write_switch(5, 0x81, [0, 6]) + write_switch(5, 0x80, [0x81]) + read_switch(5, 0x83, 4)
+    + write_switch(5, 0x81, [0, 5]) + write_switch(5, 0x80, [0x81]) + read_switch(5, 0x83, 4),
+    "bitmaps": BITMAPS,
+    "more port maps": MAPS,
     "address": write_switch(5, 0x10, bytes(2) + TARGET_MAC) + write_switch(5, 0x18, [0, 1, 0x80, 2])
     + write_switch(5, 0x00, [0x80]),
     "interrupt on": [0x75, 0xB9, 0x02, 0x75, 0xA8, 0x80] + COUNT_UP,
@@ -122,9 +161,9 @@ def write_rom_program(path, name):
     place(0x5B, [0x02, INTERRUPT >> 8, INTERRUPT & 255])
     # Tick counter, called by the stand-in: R4-R7 = 0, 0, 0, ++IRAM 30
     place(0x148, r(r4=0, r5=0, r6=0) + [0x05, 0x30, 0xAF, 0x30, 0x22])
-    for number in (1, 2):
-        # Log the number, drop the 3-byte argument, return 1: not my packet
-        place(handler(number), [0x74, number] + LOG_A + [0xE5, 0x23, 0x24, 3, 0xF5, 0x23, 0x7F, 1, 0x22])
+    for number, result in ((1, 1), (2, 1), (3, 2)):
+        # Log the number, drop the 3-byte argument, return 1 (not my packet) or 2 (used)
+        place(handler(number), [0x74, number] + LOG_A + [0xE5, 0x23, 0x24, 3, 0xF5, 0x23, 0x7F, result, 0x22])
     # Called after a packet is sent: log the status in R5, then 63
     place(SENT, [0xED] + LOG_A + [0x74, 0x63] + LOG_A + [0x22])
     # XDATA[100 + IRAM 31++] = A

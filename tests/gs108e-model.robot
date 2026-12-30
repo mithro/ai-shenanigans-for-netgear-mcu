@@ -99,6 +99,9 @@ Should Log Every New Stop
 Should Stop At A Bad Pointer
     Run Program         bad pointer
     Should Have Stopped At  f8a3
+    # The rest of the batch, about 1500 instructions, must not run: interrupts could be taken in it
+    ${executed}=        Execute Command  cpu ExecutedInstructions
+    Should Be True      ${executed.strip()} < 100
     Wait For Log Entry  generic pointer of type 02  timeout=0
 
 Should Stop At A Receive Buffer That Does Not Fit
@@ -163,6 +166,14 @@ Should Map Ports One To One
     Run Program         port map
     Results Should Be   0  0  0  5  0  7  0xfc  7
 
+Should Map Port Bitmaps One To One
+    Run Program         more port maps
+    Results Should Be   0x21  0x42  0  0  6
+
+Should Change And Test Port Bitmaps
+    Run Program         bitmaps
+    Results Should Be   0  0  0x21  1  1  0  0x20  0x23  0x03
+
 Should Read The Chip Revision From The Switch Register
     Run Program         revision
     Results Should Be   0
@@ -200,6 +211,34 @@ Should Pass Packets To The Handlers In Order
     # Receive port in the packet structure at 2000
     Command Should Give Number  xdata ReadByte 0x200b  0
     Command Should Give Number  xdata ReadByte 0x200c  3
+
+Should Stop At The Handler That Uses A Packet
+    Load Program        receive and use
+    ${port}=            Create Network Interface Tester  sysbus.port4
+    Run For             0.01
+    ${frame}=           Frame To  ${BROADCAST}  ${A}
+    Send From           ${port}  ${frame}
+    Run For             0.01
+    Results Should Be   3
+
+Should Report The Link Of Each Port
+    Load Program        links
+    Create Network Interface Tester  sysbus.port4
+    Run For             0.01
+    Results Should Be   0  1  0  0
+
+Should Store The VLAN Table
+    Run Program         VLAN table
+    Results Should Be   0  0  0  0  0  0  0x12  0x34
+
+Should Not Call A Removed Receive Handler
+    Load Program        receive after removal
+    ${port}=            Create Network Interface Tester  sysbus.port4
+    Run For             0.01
+    ${frame}=           Frame To  ${BROADCAST}  ${A}
+    Send From           ${port}  ${frame}
+    Run For             0.01
+    Results Should Be   1
 
 Should Learn Addresses
     Load Program        phy
