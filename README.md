@@ -4,8 +4,8 @@ Notes and firmware for cheap Netgear "Plus" switches that are managed by a small
 microcontroller, such as an 8051, instead of a processor that can run Linux.
 
 The aim is to understand the hardware and Netgear's firmware well enough to
-simulate these switches and, eventually, write open firmware for them. Today the
-repository holds documents and firmware files only. There is no code to install.
+simulate these switches and, eventually, write open firmware for them. The
+GS105PE firmware already runs in a [simulation](#simulation).
 
 Much of the text was written with AI help, and the documents do not record any
 checks this project made on real hardware. Check anything important against the
@@ -33,6 +33,9 @@ There is no firmware for those here.
 | [firmware/](firmware/) | Netgear's original downloads, plus the unpacked files and release notes. [firmware/README.md](firmware/README.md) lists versions, dates and source pages. |
 | [firmware-comparison-gs105pe-vs-gs108e.md](firmware-comparison-gs105pe-vs-gs108e.md) | What the firmware files show: chips, file formats, features and security findings. Start here. |
 | [gs105pe.md](gs105pe.md) | Ways to read the MAC address table of a GS105PE. Assumes the wrong chip, see below. |
+| [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) | GS105PE memory map, flash layout, registers and packet handling, with sources. |
+| [renode/](renode/), [tests/](tests/), [tools/](tools/) | The simulation, its tests, a flash image builder and a small 8051 disassembler. |
+| [PLAN.md](PLAN.md) | What is done and what comes next. |
 | [resources.md](resources.md) | Links to teardowns, reverse engineering, datasheets, security advisories and tools. |
 | [claude-analysis-2026-02-11.md](claude-analysis-2026-02-11.md) | AI-written overview of the hardware generations and firmware of the Plus range. |
 | [LICENSE](LICENSE) | Apache License 2.0. |
@@ -69,17 +72,34 @@ The loader files supplied with GS105PE V1.5.0.4 do not have the 20-byte header.
 
 ## Simulation
 
-There is no simulator on the main branch yet.
-[Pull request #3](https://github.com/mithro/ai-shenanigans-for-netgear-mcu/pull/3), not merged
-yet, adds an 8051 core and an RTL8367N model to [Renode](https://renode.io/).
+[renode/](renode/) adds an 8051 core and a model of the RTL8367N to
+[Renode](https://renode.io/), so Netgear's original GS105PE firmware runs without a switch.
+You need Renode 1.16.1 or later and Python 3:
 
-- All 10 GS105PE versions boot in it and restore their settings, then stall waiting to
-  send their first network packet.
-- It has no network yet, so ping, the web pages and Netgear's discovery protocol
-  (NSDP) do not work.
-- The GS108Ev2 and GS108Ev3 have not been started.
+```sh
+V=V1.6.0.17
+python3 tools/mkflash.py firmware/GS105PE/GS105PE_V1.5.0.4/GS105PE_loader_V1.4.0.5.bin \
+    firmware/GS105PE/GS105PE_$V/GS105PE_$V.bin flash.bin
+renode -e '$flash=@flash.bin; include @renode/gs105pe.resc; showAnalyzer uart; start'
+```
 
-It has not been compared with a real switch.
+What works, for all 10 GS105PE versions:
+
+- The firmware starts and stores its settings in the simulated flash.
+- It gets an address by DHCP and answers ARP, ping and Netgear's discovery protocol (NSDP).
+- It serves its web login page.
+
+What does not work yet:
+
+- Logging in and the pages behind the login have not been tested.
+- The switch does not restart when the firmware asks it to.
+- VLANs and MAC address learning are missing.
+- There is no model of the GS108Ev2 or GS108Ev3.
+
+The simulation has not been compared with a real switch.
+[docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) says which parts are inferred.
+
+Run the tests with `renode-test tests/*.robot`. They also run on every pull request.
 
 ## Related libraries
 

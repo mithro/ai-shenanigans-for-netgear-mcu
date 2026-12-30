@@ -1,0 +1,44 @@
+# Plan: simulate, document and drive the small Netgear switches
+
+Goal: run the original firmware of the 8051-based switches in Renode, closely
+enough that the simulation can stand in for real hardware, then use it to
+document the hardware and develop replacement firmware.
+
+These switches cannot run Linux. "Drivers" here means two things: open 8051
+firmware running on the switch, and the Linux DSA drivers used from an external
+host (a Raspberry Pi) that controls the switch chip over its management bus.
+
+| Device | Switch chip | Firmware here | State |
+|---|---|---|---|
+| GS105PE | Realtek RTL8367N/B | 10 versions + loader | answers ping, DHCP, NSDP and web in Renode |
+| GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | not started |
+
+## Steps
+
+1. **8051 core for Renode**: done. Renode 1.16.1 has no 8051, so
+   `renode/Mcs51.cs` adds one. It is loaded at run time; Renode is not modified.
+2. **GS105PE boots its original firmware**: done for all 10 versions
+   (`tests/gs105pe.robot`).
+3. **GS105PE network**: done for all 10 versions (`tests/gs105pe-network.robot`):
+   link, DHCP, ARP, ping, NSDP discovery and the web login page. Logging in and
+   the pages behind it are not tested yet.
+4. **GS105PE settings and firmware update**: save settings, reboot, check they
+   persist; run a TFTP update from one version to another.
+5. **GS105PE hardware document**: registers, GPIOs, LEDs, reset button, PoE
+   pass-through, flash, serial port. Mark each fact as seen in firmware, taken
+   from a public source, or measured on hardware.
+6. **GS108E**: map its memory banks and find out how much it depends on the
+   Broadcom mask ROM. That ROM is not in the update files. If the firmware needs
+   it, it has to be read from a real switch or replaced by a model.
+7. **Hardware comparison tests**: small 8051 programs that print results over
+   the serial port and run the same way in Renode and on a real switch.
+8. **Open firmware**: minimal firmware built with SDCC, developed in Renode.
+9. **Raspberry Pi wiring**: serial, SPI flash (with the switch held in reset),
+   reset, power control, and the management bus. Preparation only for now.
+
+## Rules
+
+- Nothing is flashed, changed or power cycled on a real switch without Tim's yes.
+- Behaviour that is inferred rather than documented is marked in the code and docs.
+- Tests run on every pull request, and locally with
+  `renode-test tests/*.robot` (about 3 minutes).

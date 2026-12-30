@@ -33,8 +33,8 @@ instructions at the standard addresses:
 | Timer0 | 0x000B | `02 39 6E` → LJMP 0x396E | `02 49 29` → LJMP 0x4929 | `02 2E CF` → LJMP 0x2ECF |
 | INT1 | 0x0013 | — | — | `02 31 14` → LJMP 0x3114 |
 
-Note: GS105PE code starts at file offset 0x14 due to its 20-byte firmware header. The 8051 code
-addresses shown are relative to the IVT start.
+Note: GS105PE code starts at file offset 0x14 due to its 20-byte firmware header, and is linked
+to run at 0x1000. The loader owns the real interrupt vectors at 0x0000.
 
 ### 1.2 Keil C51 IRAM Initialization
 
@@ -155,8 +155,8 @@ Offset  Size  Field               Example (V1.6.0.17)
 ------  ----  -----               -------------------
 0x00    4     Magic               0x12345678
 0x04    4     Payload size        0x000A51AC (676,268 = filesize - 20)
-0x08    4     Unknown             0x0000055D (1,373)
-0x0C    4     Checksum            0x03D2A222
+0x08    4     Header checksum     0x0000055D
+0x0C    4     Payload checksum    0x03D2A222
 0x10    4     Trailer/padding     0x332255FF
 0x14    ...   8051 code begins    02 10 16 (LJMP 0x1016)
 ```
@@ -164,7 +164,8 @@ Offset  Size  Field               Example (V1.6.0.17)
 - Magic `0x12345678` is consistent across all 10 firmware versions
 - Payload size field always equals `file_size - 20`
 - Bootloader validates with: `Hdr Chksum Error` / `PayLoad Chksum Error`
-- Linear code image (no 64KB banking visible in the file format)
+- The code is banked: 48 KB banks selected by SFR 0x96, with a shared window below 0x4000.
+  Checksums, banks and flash layout are described in `docs/gs105pe-hardware.md`
 
 ### 3.2 GS108Ev2/v3: UMHD Inline Header
 
@@ -188,7 +189,7 @@ Offset  Size  Field               GS108Ev2            GS108Ev3
 
 | Property | GS105PE | GS108Ev2 | GS108Ev3 |
 |----------|---------|----------|----------|
-| Image layout | Linear + 20-byte header | 4 x 64KB banked | 11 x 64KB banked |
+| Image layout | 20-byte header + 12 KB shared part + 48KB banks | 4 x 64KB banked | 11 x 64KB banked |
 | Total code size | 660-858 KB | 256 KB (exact) | 704 KB |
 | Web UI | Yes (full HTML/CSS/JS) | No (NSDP only) | Yes (full HTML/CSS/JS) |
 | TCP/IP stack | LWPS (custom) | uIP | uIP |
@@ -329,7 +330,7 @@ Back door key check: success.
 | **Application code** | **High overlap** | Shared source tree (`common/src/`), SAL abstraction |
 | **Switch silicon** | **Different** | GS105PE = Realtek RTL8367N/B; GS108E = Broadcom BCM53128 |
 | **Firmware format** | **Different** | 0x12345678 header vs UMHD inline header |
-| **Code banking** | **Different** | GS105PE linear vs GS108E 64KB banked |
+| **Code banking** | **Different** | GS105PE 48KB banks (SFR 0x96) vs GS108E 64KB banks |
 | **TCP/IP stack** | **Related** | LWPS (GS105PE) vs uIP (GS108E) |
 | **Register interface** | **Different** | Different SFR maps, different register addresses |
 
