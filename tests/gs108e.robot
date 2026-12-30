@@ -2,6 +2,7 @@
 Documentation           Runs the original firmware with a stand-in for the BCM53128's mask ROM.
 ...                     All serial output and all replies on the network are made by the firmware.
 Library                 ${CURDIR}/network_peer.py
+Library                 ${CURDIR}/odd_frames.py
 Library                 OperatingSystem
 Library                 Process
 Library                 String
@@ -23,12 +24,20 @@ Create Switch
     Execute Command     $flash=@${flash}
     Execute Command     include @${ROOT}/renode/gs108e.resc
 
+Flash Tool Should Refuse
+    [Arguments]         ${message}  @{arguments}
+    ${r}=               Run Process  python3  ${ROOT}/tools/mkflash_gs108e.py  @{arguments}
+    Should Not Be Equal As Integers  ${r.rc}  0
+    Should Contain      ${r.stderr}  ${message}
+    Should Not Contain  ${r.stderr}  Traceback
+
 Boot Firmware
     [Documentation]     Skips the ROM entries whose effect is not known; the CPU stops at the first one otherwise.
     [Arguments]         ${image}  ${port}=1
     Create Switch       ${image}
     Execute Command     cpu SkipUnknownRom true
     Create Terminal Tester  sysbus.uart  timeout=6
+    Register Failing Uart String  Switch init failed!
     Connect Peer        sysbus.port${port}  ${PEER_IP}
     Start Emulation
 
@@ -75,6 +84,31 @@ Check Network
     Should Be Equal     ${switch}[ip]  ${SWITCH_IP}
     Should Be Equal     ${switch}[firmware]  ${version}
 
+Check Switch Init Failure
+    [Documentation]     Makes the ROM's switch setup return an error, by changing R7 where the firmware continues.
+    [Arguments]         ${image}  ${return address}
+    Create Switch       ${image}
+    Execute Command     cpu SkipUnknownRom true
+    Execute Command     cpu AddHook ${return address} "self.WriteIram(7, 0xff)"
+    Create Terminal Tester  sysbus.uart  timeout=6
+    Start Emulation
+    Wait For Line On Uart  Switch init failed!
+
+Check Odd Frames
+    [Documentation]     Neither the firmware nor the model may stop because of them.
+    [Arguments]         ${image}
+    Boot Firmware With DHCP  ${image}
+    ${other}=           Create Network Interface Tester  sysbus.port2
+    Execute Command     pause
+    ${refused}=         Send Odd Frames  ${other}  ${SWITCH_IP}  ${MAC}
+    Should Be True      ${refused} < 30
+    Execute Command     emulation RunFor "1"
+    ${halted}=          Execute Command  cpu IsHalted
+    Should Be Equal     ${halted.strip()}  False
+    Start Emulation
+    # Each failed try takes one of the odd frames that the switch has passed on to the peer
+    Wait Until Keyword Succeeds  200x  0s  Ping  ${SWITCH_IP}  ${MAC}
+
 Check Web Page
     ${page}=            Get Web Page  ${SWITCH_IP}  ${MAC}
     Should Start With   ${page}  HTTP/1.
@@ -82,6 +116,15 @@ Check Web Page
     Should Contain      ${page}  </html>
 
 *** Test Cases ***
+Flash Tool Should Explain Bad Input
+    ${out}=             Allocate Temporary File
+    Flash Tool Should Refuse  README.md: not a GS108Ev2  ${ROOT}/README.md  ${out}
+    Flash Tool Should Refuse  No such file  ${ROOT}/missing.bin  ${out}
+    Flash Tool Should Refuse  is not a MAC address  --mac  zz:00:00:00:00:01  ${V3}  ${out}
+    Flash Tool Should Refuse  is not a MAC address  --mac  02:00  ${V3}  ${out}
+    # 11 characters, 22 bytes
+    Flash Tool Should Refuse  22 bytes long, at most 20 fit  --serial  ${{ '\u00e9' * 11 }}  ${V3}  ${out}
+
 Should Stop At A ROM Entry Of Unknown Effect
     Create Switch       ${V3}
     Create Log Tester   1
@@ -123,6 +166,18 @@ V3 Should Talk To The Network
 V2 Should Talk To The Network
     # This version has no web server
     Check Network       ${V2}  GS108Ev2  1.00.12  8
+
+V3 Should Survive Odd Frames
+    Check Odd Frames    ${V3}
+
+V2 Should Survive Odd Frames
+    Check Odd Frames    ${V2}
+
+V3 Should Report A Failed Switch Setup
+    Check Switch Init Failure  ${V3}  0x5bbb9
+
+V2 Should Report A Failed Switch Setup
+    Check Switch Init Failure  ${V2}  0x389a5
 
 V3 Should Keep Its Settings
     Boot Firmware       ${V3}
