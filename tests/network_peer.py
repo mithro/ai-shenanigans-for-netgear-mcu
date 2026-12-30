@@ -5,7 +5,12 @@ Every request is built here, and every reply comes from the firmware: nothing el
 in the simulation answers for it.  The checksums of the replies are checked, but the
 chip model fills them in, so that is a test of the model.
 """
+import hashlib
+import os
+import re
 import struct
+from itertools import cycle, zip_longest
+from urllib.parse import quote_plus
 
 from robot.api import logger
 from robot.libraries.BuiltIn import BuiltIn
@@ -76,6 +81,7 @@ class network_peer:
     def __init__(self):
         self.ip = ip_bytes("0.0.0.0")
         self.next_port = 40000
+        self.cookie = None
 
     # Link layer
 
@@ -229,10 +235,85 @@ class network_peer:
                 value = value.rstrip(b"\0").decode("ascii")
             result[names.get(tag, tag)] = value
 
+    def write_switch(self, mac, password, tag, value="", timeout=5):
+        """Send an NSDP write request for one tag (value in hex) and check that the switch accepts it."""
+        tag = int(tag, 0)
+        key = bytes(a ^ b for a, b in zip(password.encode(), cycle(b"NtgrSmartSwitchRock")))
+        data = bytes.fromhex(value)
+        hardware = bytes.fromhex(mac.replace(":", ""))
+        request = struct.pack(">BBHI", 1, 3, 0, 0) + PEER_MAC + hardware + struct.pack(">HH4sI", 0, 2, b"NSDP", 0)
+        request += struct.pack(">HH", 10, len(key)) + key + struct.pack(">HH", tag, len(data)) + data + b"\xff\xff\0\0"
+        self.send_udp(BROADCAST, BROADCAST[:4], 63321, 63322, request)
+        reply = self.receive(
+            lambda f: f.protocol == 17 and (f.sport, f.dport) == (63322, 63321), timeout, "NSDP reply").payload
+        assert reply[:4] == b"\1\4\0\0", f"NSDP write refused: {reply[:8].hex()}"
+
+    # TFTP
+
+    def tftp_put(self, ip, mac, path, timeout=5):
+        """Send a file to the switch in 512-byte blocks and check every acknowledgement."""
+        with open(path, "rb") as f:
+            data = f.read()
+        address, hardware = ip_bytes(ip), bytes.fromhex(mac.replace(":", ""))
+        port = self.next_port
+        self.next_port += 1
+        server = 69
+
+        def request(payload, block):
+            nonlocal server
+            self.send_udp(hardware, address, port, server, payload)
+            reply = self.receive(
+                lambda f: f.protocol == 17 and f.ip_src == address and f.dport == port, timeout,
+                f"acknowledgement of TFTP block {block}")
+            server = reply.sport
+            assert reply.payload[:4] == struct.pack(">HH", 4, block), f"block {block}: got {reply.payload!r}"
+
+        request(b"\0\2" + os.path.basename(path).encode() + b"\0octet\0", 0)
+        for number in range(len(data) // 512 + 1):
+            block = (number + 1) & 0xFFFF
+            request(struct.pack(">HH", 3, block) + data[number * 512 : (number + 1) * 512], block)
+
     # HTTP
 
     def get_web_page(self, ip, mac, path="/", timeout=5):
-        """Fetch a page over a hand-made TCP connection and return the whole response."""
+        """Fetch a page and return the whole response."""
+        return self.http_request(ip, mac, "GET", path, timeout=timeout)
+
+    def post_web_form(self, ip, mac, path, *fields, timeout=5, new_ip=None):
+        """Submit a form with fields given as name=value and return the whole response.
+
+        When the form changes the address, the firmware sends its answer from the new one.
+        """
+        body = "&".join(quote_plus(x, safe="=") for x in fields)
+        return self.http_request(ip, mac, "POST", path, body, timeout, new_ip)
+
+    def log_in(self, ip, mac, password):
+        """Do what the login page's script does and keep the session cookie.
+
+        From V1.6.0.4 on, the page contains a random number and its script sends the MD5
+        of the password with the digits of that number mixed in.
+        """
+        self.cookie = None
+        page = self.get_web_page(ip, mac, "/login.cgi")
+        rand = re.search(r"id='rand' value='(\d+)'", page)
+        if rand:
+            mixed = "".join(a + b for a, b in zip_longest(password, rand[1], fillvalue=""))
+            password = hashlib.md5(mixed.encode()).hexdigest()
+        response = self.post_web_form(ip, mac, "/login.cgi", f"password={password}")
+        cookie = re.search(r"Set-Cookie: (SID=[^;\r]+)", response)
+        assert cookie, f"login refused: {response}"
+        self.cookie = cookie[1]
+        return response
+
+    def submit_web_form(self, ip, mac, path, *fields, new_ip=None):
+        """Open a settings page and submit its form, with the number the page contains against forged requests."""
+        page = self.get_web_page(ip, mac, path)
+        assert f'action="{path}"' in page, f"no form for {path}: {page}"
+        number = re.search(r"name='hash' id='hash' value=\"(\d+)\"", page)
+        return self.post_web_form(ip, mac, path, *fields, *([f"hash={number[1]}"] if number else []), new_ip=new_ip)
+
+    def http_request(self, ip, mac, method, path, content="", timeout=5, new_ip=None):
+        """Send one request over a hand-made TCP connection and return the response."""
         address, hardware = ip_bytes(ip), bytes.fromhex(mac.replace(":", ""))
         port = self.next_port
         self.next_port += 1
@@ -244,9 +325,11 @@ class network_peer:
             value = checksum(pseudo_header(self.ip, address, 6, len(body)) + body)
             self.send_ip(hardware, address, 6, body[:16] + struct.pack(">H", value) + body[18:])
 
+        sources = {address}
+
         def receive(what):
             return self.receive(
-                lambda f: f.protocol == 6 and f.ip_src == address and (f.sport, f.dport) == (80, port), timeout, what)
+                lambda f: f.protocol == 6 and f.ip_src in sources and (f.sport, f.dport) == (80, port), timeout, what)
 
         send(SYN, 0, options=b"\2\4\x05\xb4")
         reply = receive("TCP connection")
@@ -254,8 +337,17 @@ class network_peer:
         seq += 1
         expected = (reply.seq + 1) & 0xFFFFFFFF
         send(ACK, expected)
-        request = f"GET {path} HTTP/1.1\r\nHost: {ip}\r\nConnection: close\r\n\r\n".encode()
+        request = f"{method} {path} HTTP/1.1\r\nHost: {ip}\r\nConnection: close\r\n"
+        if self.cookie:
+            # A browser names the page it came from.  V1.6.0.17 sends requests without it back to the start page.
+            request += f"Referer: http://{ip}/index.cgi\r\nCookie: {self.cookie}\r\n"
+        if method == "POST":
+            request += f"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {len(content)}\r\n"
+        request = (request + "\r\n" + content).encode()
+        assert len(request) <= 1460, "request does not fit in one segment"
         send(PSH | ACK, expected, request)
+        if new_ip:
+            sources.add(ip_bytes(new_ip))
         seq += len(request)
         response = b""
         while True:
@@ -266,6 +358,7 @@ class network_peer:
                 expected = (expected + len(segment.payload)) & 0xFFFFFFFF
                 if segment.flags & FIN:
                     send(FIN | ACK, (expected + 1) & 0xFFFFFFFF)
+                    logger.debug(f"{method} {path}: {response.decode('latin-1')}")
                     return response.decode("latin-1")
             if segment.payload:
                 send(ACK, expected)
