@@ -105,6 +105,19 @@ def write_serial_flash(path, order):
         f.write(bytes([0x00, 0x40] + code).ljust(0x4000, b"\xff") + b"\x5a")
 
 
+def write_bad_frame_flash(path):
+    """Put a frame whose IP header length is too long for it in the RTL8367N's transmit ring at 9800."""
+    frame = bytes.fromhex("ffffffffffff020000123456" "8899040000000001"      # Realtek's tag: send to port 1
+                          "08004f00002e0001000040060000c0a80101c0a80102") + bytes(26)
+    code = [0x90, 0x00, 0x00]
+    for value in bytes([0, 0, 0, 0, 0, 0, 0, len(frame)]) + frame:
+        code += [0x74, value, 0xF0, 0xA3]
+    for sfr, value in ((0xB3, 0x00), (0xB4, 0x00), (0xB5, 0x00), (0xB6, 0x98), (0xB7, 10)):
+        code += [0x75, sfr, value]
+    with open(path, "wb") as f:
+        f.write(bytes([0x00, 0x40] + code + [0x80, 0xFE]).ljust(0x4000, b"\xff"))
+
+
 def _mov(*pairs):
     """MOV direct,#data for each (SFR, value)."""
     return [x for sfr, value in pairs for x in (0x75, sfr, value)]

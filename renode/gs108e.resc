@@ -1,0 +1,12 @@
+# Boots a GS108Ev3 or GS108Ev2 flash image built by tools/mkflash_gs108e.py:
+#   renode -e '$flash=@flash.bin; i @renode/gs108e.resc; start'
+$flash?=@flash.bin
+
+include $ORIGIN/Mcs51.cs
+include $ORIGIN/BCM53128_Switch.cs
+include $ORIGIN/BCM53128.cs
+
+using sysbus
+mach create "gs108e"
+machine LoadPlatformDescription $ORIGIN/gs108e.repl
+sysbus LoadBinary $flash 0x02000000

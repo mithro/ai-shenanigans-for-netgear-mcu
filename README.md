@@ -35,6 +35,7 @@ There is no firmware for those here.
 | [firmware-comparison-gs105pe-vs-gs108e.md](firmware-comparison-gs105pe-vs-gs108e.md) | What the firmware files show: chips, file formats, features and security findings. Start here. |
 | [gs105pe.md](gs105pe.md) | Ways to read the MAC address table of a GS105PE. Assumes the wrong chip, see below. |
 | [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) | GS105PE memory map, flash layout, registers and packet handling, with sources. |
+| [docs/gs108e-hardware.md](docs/gs108e-hardware.md) | GS108Ev2 and GS108Ev3 memory banks, registers, mask ROM and Renode model. |
 | [renode/](renode/), [tests/](tests/), [tools/](tools/) | The simulation, its tests, a flash image builder and a small 8051 disassembler. |
 | [firmware-open/](firmware-open/) | Open code for the GS105PE: hardware test programs and a minimal firmware. |
 | [PLAN.md](PLAN.md) | What is done and what comes next. |
@@ -111,11 +112,19 @@ Also checked, with V1.4.0.2, V1.5.0.5 and V1.6.0.17 but not every version for ev
 Settings and updates are lost when you quit Renode, because nothing writes them back to
 `flash.bin`.
 
+The GS108Ev2 and GS108Ev3 firmware also starts and answers DHCP, ARP, ping and NSDP, but only
+with `cpu SkipUnknownRom true`. It needs a ROM inside the Broadcom chip that is not available,
+so a stand-in that includes guesses replaces it. That setting skips the ROM functions whose
+effect is not known, 10 for the GS108Ev3 and 15 for the GS108Ev2; without it the simulation
+stops at the first one, before anything is printed. On the GS108Ev2 the main loop itself is part
+of the stand-in. See [docs/gs108e-hardware.md](docs/gs108e-hardware.md#renode-model).
+
 What does not work yet:
 
-- Most of the pages behind the login have not been tested.
+- Most of the pages behind the GS105PE login, and logging in on the GS108E, have not been tested.
+- The GS108Ev2 simulation stops when asked for the port status over NSDP.
+- VLANs and address learning work on the GS105PE, but have no effect on forwarding on the GS108E.
 - Loop detection, IGMP snooping and priorities are missing.
-- There is no model of the GS108Ev2 or GS108Ev3.
 
 The simulation has not been compared with a real switch.
 [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) says which parts are inferred.

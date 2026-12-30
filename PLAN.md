@@ -11,7 +11,7 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 | Device | Switch chip | Firmware here | State |
 |---|---|---|---|
 | GS105PE | Realtek RTL8367N/B | 10 versions + loader | network, web login, settings, firmware update and switching work in Renode |
-| GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | layout documented; needs the mask ROM to boot |
+| GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | both boot and answer DHCP, ping and NSDP in Renode, with a stand-in for the mask ROM |
 
 ## Steps
 
@@ -32,10 +32,11 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 5. **GS105PE hardware document**: registers, GPIOs, LEDs, reset button, PoE
    pass-through, flash, serial port. Mark each fact as seen in firmware, taken
    from a public source, or measured on hardware.
-6. **GS108E**: memory banks mapped (`docs/gs108e-hardware.md`). Both versions call
-   the Broadcom mask ROM about 10,000 instructions after reset, and it is not in
-   the update files. Next: decide whether to read it from a real switch or write
-   a stand-in.
+6. **GS108E**: both versions run with a stand-in for Broadcom's mask ROM
+   (`tests/gs108e*.robot`, `docs/gs108e-hardware.md`). Some ROM entries have an
+   unknown effect and are skipped. Next: port status over NSDP (ROM entry BA99 in
+   v2), link polling (slot 346), VLANs, the web login, and a decision on reading
+   the ROM from a real switch to check the guesses.
 7. **Hardware comparison tests**: written, waiting for hardware. Nine small 8051
    programs in `firmware-open/hwtest/` print results over the serial port, and
    `tools/hwtest.py` compares them with the simulation (`tests/hwtest.robot`).
