@@ -76,6 +76,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             // The hooks here have run already: execute the instruction they stopped at
             var resuming = stoppedAt == CodeAddress;
             stoppedAt = NoAddress;
+            endBatch = false;
             while(numberOfInstructionsToExecute-- > 0)
             {
                 if(resuming)
@@ -107,6 +108,10 @@ namespace Antmicro.Renode.Peripherals.CPU
                 TickTimers();
                 numberOfExecutedInstructions++;
                 executedInstructions++;
+                if(endBatch)
+                {
+                    break;
+                }
             }
             return ExecutionResult.Ok;
         }
@@ -293,6 +298,19 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         protected virtual void WriteChipSfr(byte address, byte value) => sfr[address] = value;
 
+        // Opcode A5, which the 8051 leaves undefined.  Chips and models may give it a meaning.
+        protected virtual void ReservedOpcode() => this.Log(LogLevel.Error, "Undefined opcode a5 at {0:x6}", CodeAddress - 1);
+
+        // Vector of a pending chip specific interrupt, or 0.  Served at low priority after the standard ones.
+        protected virtual ushort PendingChipInterrupt => 0;
+
+        // For models that stop the CPU: IsHalted alone lets the current batch of instructions run on
+        protected void HaltNow()
+        {
+            IsHalted = true;
+            endBatch = true;
+        }
+
         // Upper address byte for MOVX @Ri
         protected virtual byte MovxPage => 0;
 
@@ -450,7 +468,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             case 0x9: Subtract(Operand(lo)); break;
             case 0xa:
                 if(lo == 4) { Multiply(); break; }
-                if(lo == 5) { this.Log(LogLevel.Error, "Undefined opcode a5 at {0:x6}", CodeAddress - 1); break; }
+                if(lo == 5) { ReservedOpcode(); break; }
                 iram[OperandAddress(lo)] = ReadDirect(Fetch());
                 break;
             case 0xb:
@@ -734,6 +752,13 @@ namespace Antmicro.Renode.Peripherals.CPU
                     return;
                 }
             }
+            if(activePriorities == 0 && PendingChipInterrupt != 0)
+            {
+                var vector = PendingChipInterrupt;
+                PushPc();
+                pc = vector;
+                activePriorities |= 1;
+            }
         }
 
         private bool EdgeTriggered(int line) => (sfr[TCON] & (line == 0 ? 1 : 4)) != 0;
@@ -845,6 +870,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         private ulong executedInstructions;
         private byte activePriorities;
         private bool interruptBlocked;
+        private bool endBatch;
         private uint stoppedAt = NoAddress;
         private uint timerAccumulator0;
         private uint timerAccumulatorTh0;

@@ -35,9 +35,20 @@ namespace Antmicro.Renode.Peripherals.Network
             {
                 Array.Resize(ref data, 60);
             }
-            if(!EthernetFrame.TryCreateEthernetFrame(data, false, out var frame))
+            EthernetFrame frame;
+            try
             {
-                this.Log(LogLevel.Warning, "Could not send a frame of {0} bytes", data.Length);
+                if(!EthernetFrame.TryCreateEthernetFrame(data, false, out frame))
+                {
+                    this.Log(LogLevel.Warning, "Could not send a frame of {0} bytes", data.Length);
+                    return;
+                }
+            }
+            catch(Exception e)
+            {
+                // Renode's packet library throws, for example, for a wrong IP header length.  An
+                // exception here would end Renode, because this runs on the CPU's thread.
+                this.Log(LogLevel.Warning, "Could not send a frame of {0} bytes: {1}", data.Length, e.Message);
                 return;
             }
             FrameReady?.Invoke(frame);

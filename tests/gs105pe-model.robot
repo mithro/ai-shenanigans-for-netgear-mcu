@@ -106,6 +106,21 @@ Should Survive Bad Transmit Requests
     Execute Command     switchCore Write 0x1a0d 1 0
     Wait For Log Entry  Transmit length 0 is not possible
 
+Should Drop A Frame That Renode Cannot Send
+    # Renode's packet library throws an exception for this frame
+    ${flash}=           Allocate Temporary File
+    Write Bad Frame Flash  ${flash}
+    Create Switch       ${flash}
+    Create Log Tester   1
+    Create Network Interface Tester  sysbus.port1
+    Execute Command     switchCore Write 0x1a44 0xfe 0
+    Execute Command     switchCore Write 0x1a45 0x03 0
+    Execute Command     switchCore Write 0x1a46 0xff 0
+    Execute Command     switchCore Write 0x1a47 0x02 0
+    Execute Command     emulation RunFor "0.001"
+    Execute Command     switchCore Write 0x1a0d 1 0
+    Wait For Log Entry  Could not send a frame of 60 bytes
+
 Should Keep Time And Store Settings
     # IRAM 0F counts seconds, 200 ticks of 5 ms each
     Create Firmware Switch  V1.6.0.17

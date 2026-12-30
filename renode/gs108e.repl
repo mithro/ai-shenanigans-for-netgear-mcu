@@ -1,0 +1,41 @@
+// NETGEAR GS108Ev3 and GS108Ev2: Broadcom BCM53128 with an SPI flash.
+// The 8051 has separate address spaces; they appear on the system bus at:
+flash: Memory.MappedMemory @ sysbus 0x02000000
+    size: 0x100000
+
+xdata: Miscellaneous.BCM53128_Xdata @ sysbus 0x01000000
+
+port1: Network.BCM53128_Port @ sysbus 0x05000001
+
+port2: Network.BCM53128_Port @ sysbus 0x05000002
+
+port3: Network.BCM53128_Port @ sysbus 0x05000003
+
+port4: Network.BCM53128_Port @ sysbus 0x05000004
+
+port5: Network.BCM53128_Port @ sysbus 0x05000005
+
+port6: Network.BCM53128_Port @ sysbus 0x05000006
+
+port7: Network.BCM53128_Port @ sysbus 0x05000007
+
+port8: Network.BCM53128_Port @ sysbus 0x05000008
+
+switchCore: Miscellaneous.BCM53128_Switch @ sysbus 0x03000000
+    port1: port1
+    port2: port2
+    port3: port3
+    port4: port4
+    port5: port5
+    port6: port6
+    port7: port7
+    port8: port8
+
+uart: UART.BCM53128_UART @ sysbus 0x04000000
+
+cpu: CPU.BCM53128 @ sysbus
+    flash: flash
+    xdata: xdata
+    switchCore: switchCore
+    uart: uart
+    PerformanceInMips: 15
