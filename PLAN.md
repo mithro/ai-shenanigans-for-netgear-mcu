@@ -10,7 +10,7 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 
 | Device | Switch chip | Firmware here | State |
 |---|---|---|---|
-| GS105PE | Realtek RTL8367N/B | 10 versions + loader | network, web login, settings and firmware update work in Renode |
+| GS105PE | Realtek RTL8367N/B | 10 versions + loader | network, web login, settings, firmware update and switching work in Renode |
 | GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | both boot and answer DHCP, ping and NSDP in Renode, with a stand-in for the mask ROM |
 
 ## Steps
@@ -25,6 +25,10 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
    login, settings kept over a reboot, factory reset from the web page and with the
    button, and TFTP updates between versions. V1.6.0.17 is tested for all of these,
    V1.4.0.2 for kept settings and an update, V1.5.0.5 for login and updates. Not tested: the loader's own web page for updates, damaged update files.
+   **Switching**: done (`tests/gs105pe-switching.robot`): address learning, port-based and
+   802.1Q VLANs, statistics, mirroring, port settings, rate and storm limits, all set
+   through the web pages of V1.6.0.17; learning, VLANs and statistics also with V1.4.0.2.
+   Not done: loop detection, IGMP snooping, priorities.
 5. **GS105PE hardware document**: registers, GPIOs, LEDs, reset button, PoE
    pass-through, flash, serial port. Mark each fact as seen in firmware, taken
    from a public source, or measured on hardware.
