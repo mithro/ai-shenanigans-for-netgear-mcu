@@ -6,7 +6,7 @@ On-flash layout (see docs/gs105pe-hardware.md):
   0x000000  loader (first two bytes: size of the shared window, 0x4000)
   0x001002  runtime payload bytes 0x0000-0x2ffd  -> code 0x1000-0x3ffd
   0x01c000  runtime payload bytes 0x2ffe-...     -> PSBANK 3, 4, ... at 0x4000
-  0x0fc000  MAC address
+  0x1fc000  MAC address
 """
 import argparse
 import struct
@@ -14,7 +14,7 @@ import sys
 
 HEADER = 20
 SPLIT = 0x2FFE
-FLASH_SIZE = 0x100000
+FLASH_SIZE = 0x200000
 MAGIC = 0x12345678
 
 
@@ -39,7 +39,7 @@ def build(loader, image, mac):
     payload = parse_image(image)
     if len(loader) > 0x1C000:
         raise ValueError("loader overlaps the runtime image")
-    if 0x1C000 + len(payload) - SPLIT > 0xFC000:
+    if 0x1C000 + len(payload) - SPLIT > 0x1FC000:
         raise ValueError("runtime image overlaps the settings area")
     if any(loader[0x1002:0x4000]):
         raise ValueError("loader's hole at 0x1002-0x3fff is not empty")
@@ -47,7 +47,7 @@ def build(loader, image, mac):
     flash[: len(loader)] = loader
     flash[0x1002:0x4000] = payload[:SPLIT]
     flash[0x1C000 : 0x1C000 + len(payload) - SPLIT] = payload[SPLIT:]
-    flash[0xFC000:0xFC006] = mac
+    flash[0x1FC000:0x1FC006] = mac
     return bytes(flash)
 
 
