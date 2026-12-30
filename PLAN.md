@@ -28,9 +28,10 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
    pass-through, flash, serial port. Mark each fact as seen in firmware, taken
    from a public source, or measured on hardware.
 6. **GS108E**: both versions run with a stand-in for Broadcom's mask ROM
-   (`tests/gs108e.robot`, `docs/gs108e-hardware.md`). Some ROM entries have an
-   unknown effect and are skipped. Next: link polling (slot 346), VLANs, the web
-   login, and a decision on reading the ROM from a real switch to check the guesses.
+   (`tests/gs108e*.robot`, `docs/gs108e-hardware.md`). Some ROM entries have an
+   unknown effect and are skipped. Next: port status over NSDP (ROM entry BA99 in
+   v2), link polling (slot 346), VLANs, the web login, and a decision on reading
+   the ROM from a real switch to check the guesses.
 7. **Hardware comparison tests**: small 8051 programs that print results over
    the serial port and run the same way in Renode and on a real switch.
 8. **Open firmware**: minimal firmware built with SDCC, developed in Renode.

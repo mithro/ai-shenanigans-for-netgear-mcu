@@ -102,9 +102,12 @@ What works, for all 10 GS105PE versions:
 V1.6.0.17 is also checked to store its settings in the simulated flash. They are lost when you
 quit Renode, because nothing writes them back to `flash.bin`.
 
-The GS108Ev2 and GS108Ev3 firmware also starts and answers DHCP, ARP, ping and NSDP. It needs a
-ROM inside the Broadcom chip that is not available, so part of it is replaced by a stand-in
-that includes guesses: see [docs/gs108e-hardware.md](docs/gs108e-hardware.md#renode-model).
+The GS108Ev2 and GS108Ev3 firmware also starts and answers DHCP, ARP, ping and NSDP, but only
+with `cpu SkipUnknownRom true`. It needs a ROM inside the Broadcom chip that is not available,
+so a stand-in that includes guesses replaces it. That setting skips the ROM functions whose
+effect is not known, 10 for the GS108Ev3 and 15 for the GS108Ev2; without it the simulation
+stops at the first one, before anything is printed. On the GS108Ev2 the main loop itself is part
+of the stand-in. See [docs/gs108e-hardware.md](docs/gs108e-hardware.md#renode-model).
 
 What does not work yet:
 
