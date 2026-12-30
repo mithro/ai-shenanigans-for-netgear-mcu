@@ -17,6 +17,8 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 
 1. **8051 core for Renode**: done. Renode 1.16.1 has no 8051, so
    `renode/Mcs51.cs` adds one. It is loaded at run time; Renode is not modified.
+   `tests/mcs51.robot` checks it against a separate reference model with random programs, and
+   checks interrupts, timers and debugger hooks against the DW8051 databook.
 2. **GS105PE boots its original firmware**: done for all 10 versions
    (`tests/gs105pe.robot`).
 3. **GS105PE network**: done for all 10 versions (`tests/gs105pe-network.robot`):

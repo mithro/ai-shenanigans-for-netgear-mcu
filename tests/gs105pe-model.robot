@@ -167,7 +167,8 @@ Should Reset The Chip And Keep The Flash
     Execute Command     switchCore Write 0x1322 1 0
     Execute Command     emulation RunFor "0.001"
     Command Should Give Number  switchCore GetRegister 0x172e  0
-    Command Should Give Number  cpu ReadIram 0x70  0
+    # The 8051's internal RAM is not affected either
+    Command Should Give Number  cpu ReadIram 0x70  0x12
     Command Should Give Number  cpu PeekCode 0x4000  0x33
 
 Should Boot Again After A Reset
