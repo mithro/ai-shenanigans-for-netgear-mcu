@@ -1,39 +1,8 @@
 *** Settings ***
 Documentation           Talks to the original firmware over a switch port.  All replies are made by the firmware.
-Library                 ${CURDIR}/network_peer.py
-Library                 OperatingSystem
-Library                 Process
-
-*** Variables ***
-${ROOT}                 ${CURDIR}/..
-${FW}                   ${ROOT}/firmware/GS105PE
-${LOADER}               ${FW}/GS105PE_V1.5.0.4/GS105PE_loader_V1.4.0.5.bin
-${LATEST}               V1.6.0.17
-${MAC}                  02:00:00:12:34:56
-${PEER_IP}              192.168.77.1
-${SWITCH_IP}            192.168.77.50
+Resource                ${CURDIR}/gs105pe_firmware.resource
 
 *** Keywords ***
-Boot Firmware
-    [Arguments]         ${version}  ${port}=1
-    ${flash}=           Allocate Temporary File
-    ${r}=               Run Process  python3  ${ROOT}/tools/mkflash.py  --mac  ${MAC}  ${LOADER}  ${FW}/GS105PE_${version}/GS105PE_${version}.bin  ${flash}
-    Should Be Equal As Integers  ${r.rc}  0  ${r.stderr}
-    Execute Command     $flash=@${flash}
-    Execute Command     include @${ROOT}/renode/gs105pe.resc
-    Connect Peer        sysbus.port${port}  ${PEER_IP}
-    Start Emulation
-
-Boot Firmware With DHCP
-    [Arguments]         ${version}  ${port}=1
-    Boot Firmware       ${version}  ${port}
-    ${client}=          Serve Address  ${SWITCH_IP}
-    Should Be Equal     ${client}  ${MAC}
-
-Resolve Switch
-    ${found}=           Resolve Address  ${SWITCH_IP}
-    Should Be Equal     ${found}  ${MAC}
-
 Check Discovery
     [Arguments]         ${version}
     ${switch}=          Discover Switch
