@@ -1,8 +1,9 @@
 """A small network host for testing the switch firmware.
 
 It talks through a Renode network interface tester attached to a switch port.
-Every request is built here, and every reply that is accepted must have correct
-checksums: nothing else in the simulation answers for the firmware.
+Every request is built here, and every reply comes from the firmware: nothing else
+in the simulation answers for it.  The checksums of the replies are checked, but the
+chip model fills them in, so that is a test of the model.
 """
 import struct
 

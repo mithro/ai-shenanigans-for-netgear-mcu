@@ -6,9 +6,11 @@
 // public notes on the related RTL837x (github.com/logicog/RTLPlayground).
 //
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Exceptions;
@@ -316,7 +318,8 @@ namespace Antmicro.Renode.Peripherals.UART
         {
             base.Reset();
             control = 0;
-            deliveryScheduled = false;
+            deliveryScheduled = 0;
+            incoming.Clear();
             Update();
         }
 
@@ -358,37 +361,44 @@ namespace Antmicro.Renode.Peripherals.UART
 
         public Action<bool> StatusChanged { get; set; }
 
-        protected override bool IsReceiveEnabled => (control & REN) != 0;
+        // Does not use UARTBase's queue.  Its lock would be held while an action is scheduled,
+        // and taken again by the action, in the opposite order to the clock's own lock.
+        public override void WriteChar(byte value)
+        {
+            if((control & REN) == 0)
+            {
+                this.Log(LogLevel.Debug, "Receiver is off, dropped {0:x2}", value);
+                return;
+            }
+            incoming.Enqueue(value);
+            ScheduleDelivery();
+        }
 
-        protected override void CharWritten() => ScheduleDelivery();
+        protected override void CharWritten()
+        {
+        }
 
         // Bytes arrive one character time apart, and wait here until software has cleared RI.
         // Scheduled actions run while the CPU is paused, so they cannot race with its accesses.
         private void ScheduleDelivery()
         {
-            lock(innerLock)
+            Interlocked.MemoryBarrier();
+            if(incoming.IsEmpty || (control & RI) != 0 || Interlocked.Exchange(ref deliveryScheduled, 1) != 0)
             {
-                if(deliveryScheduled || Count == 0 || (control & RI) != 0)
-                {
-                    return;
-                }
-                deliveryScheduled = true;
+                return;
             }
             machine.ScheduleAction(TimeInterval.FromMicroseconds(10 * 1000000 / BaudRate), _ => Deliver());
         }
 
         private void Deliver()
         {
-            lock(innerLock)
+            Interlocked.Exchange(ref deliveryScheduled, 0);
+            if((control & RI) != 0 || !incoming.TryDequeue(out var c))
             {
-                deliveryScheduled = false;
-                if((control & RI) != 0 || !TryGetCharacter(out var c))
-                {
-                    return;
-                }
-                last = c;
-                control |= RI;
+                return;
             }
+            last = c;
+            control |= RI;
             Update();
         }
 
@@ -398,9 +408,10 @@ namespace Antmicro.Renode.Peripherals.UART
 
         private void Update() => StatusChanged?.Invoke((control & (RI | TI)) != 0);
 
-        private byte control;
+        private volatile byte control;
         private byte last;
-        private bool deliveryScheduled;
+        private int deliveryScheduled;
+        private readonly ConcurrentQueue<byte> incoming = new ConcurrentQueue<byte>();
         private readonly IMachine machine;
 
         private const byte RI = 1, TI = 2, REN = 0x10;
@@ -459,6 +470,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             tables.Clear();
             l2Entries.Clear();
             Nic.Reset();
+            registers[ClockSelect] = 0x40;  // inferred: 62.5 MHz, as after the loader has run
             for(var p = 0; p < PhyCount; p++)
             {
                 phy[p, 0] = 0x1140;
@@ -699,6 +711,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             if(write)
             {
+                if(index < 0 && l2Entries.Count >= L2Size)
+                {
+                    this.Log(LogLevel.Warning, "L2 table is full, entry dropped");
+                    registers[TableStatus] = 0;
+                    return;
+                }
                 if(index < 0)
                 {
                     index = Enumerable.Range(0, L2Size).First(i => !l2Entries.ContainsKey(i));

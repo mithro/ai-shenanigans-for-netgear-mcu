@@ -5,7 +5,7 @@ of a real GS105Ev2 published in
 [libc0607/Realtek_switch_hacking](https://github.com/libc0607/Realtek_switch_hacking),
 **P** = public notes on related Realtek chips
 ([RTLPlayground](https://github.com/logicog/RTLPlayground), OpenWrt's
-`rtl8367b.c`), **I** = inferred. Nothing here has been measured on a GS105PE yet.
+`rtl8367b.c`, Linux's `rtl8365mb.c` and `tag_rtl8_4.c`), **I** = inferred. Nothing here has been measured on a GS105PE yet.
 
 ## Memory
 
@@ -151,9 +151,10 @@ number of 8-byte words to SFR B7, which reads 0 when done. B3/B4 are the XDATA a
 and B5/B6 the ring address, low byte first; bit 15 is set to transmit (F, P).
 
 Each frame has an 8-byte header: sequence number, flags, 4 bytes, length (big
-endian) (F). Received: flag bit 0 marks a bad frame (F). Sent: the flags are always 7 and
+endian here, little endian in RTLPlayground's notes) (F). Received: flag bit 0 marks a bad frame (F). Sent: the flags are always 7 and
 the firmware leaves the IP, ICMP, TCP and UDP checksums at 0, so the chip must fill
-them in (I). Whether the received length includes the Ethernet checksum is not known.
+them in. RTLPlayground says that flags of 7 enable "header and TCP checksum offloading" (P);
+for ICMP and UDP it is inferred (I). Whether the received length includes the Ethernet checksum is not known.
 
 ## Network behaviour of the firmware
 

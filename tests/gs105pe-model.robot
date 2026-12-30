@@ -71,7 +71,34 @@ Should Reject Bad Register Numbers Without Stopping
     Create Serial Switch  clear first
     Run Keyword And Expect Error  *out of range*  Execute Command  switchCore SetRegister 0x10000 1
     Run Keyword And Expect Error  *out of range*  Execute Command  xdata ReadByte 0x10000
-    Command Should Give Number  switchCore GetRegister 0x1336  0
+    Command Should Give Number  switchCore GetRegister 0x1336  0x40
+
+Should Receive While Running
+    Create Serial Switch  clear first
+    Execute Command     emulation RunFor "0.001"
+    Start Emulation
+    FOR  ${byte}  IN RANGE  1  101
+        Execute Command  uart WriteChar ${byte}
+    END
+    Execute Command     pause
+    Execute Command     emulation RunFor "0.05"
+    FOR  ${address}  IN RANGE  0  100
+        ${byte}=        Evaluate  ${address} + 1
+        Command Should Give Number  xdata ReadByte ${address}  ${byte}
+    END
+
+Should Survive Bad Transmit Requests
+    Create Serial Switch  clear first
+    Create Log Tester   1
+    # After reset there is no transmit ring; then there is one, holding an empty frame
+    Execute Command     switchCore Write 0x1a0d 1 0
+    Wait For Log Entry  Transmit without a transmit ring
+    Execute Command     switchCore Write 0x1a44 0xfe 0
+    Execute Command     switchCore Write 0x1a45 0x03 0
+    Execute Command     switchCore Write 0x1a46 0xff 0
+    Execute Command     switchCore Write 0x1a47 0x02 0
+    Execute Command     switchCore Write 0x1a0d 1 0
+    Wait For Log Entry  Transmit length 0 is not possible
 
 Should Keep Time And Store Settings
     # IRAM 0F counts seconds, 200 ticks of 5 ms each

@@ -264,7 +264,7 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public List<GDBFeatureDescriptor> GDBFeatures => new List<GDBFeatureDescriptor>();
 
-        // CPU clock in MHz.  Timers are derived from it and from PerformanceInMips,
+        // CPU clock in kHz.  Timers are derived from it and from PerformanceInMips,
         // so that they agree with virtual time whatever the instruction rate is.
         public uint ClockKhz { get; set; } = 125000;
 
