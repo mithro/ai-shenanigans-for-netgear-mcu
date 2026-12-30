@@ -99,8 +99,14 @@ What works, for all 10 GS105PE versions:
 - It gets an address by DHCP and answers ARP, ping and Netgear's discovery protocol (NSDP).
 - It serves its web login page.
 
-V1.6.0.17 is also checked to store its settings in the simulated flash. They are lost when you
-quit Renode, because nothing writes them back to `flash.bin`.
+Also checked, with V1.4.0.2, V1.5.0.5 and V1.6.0.17 but not every version for every item:
+
+- Logging in to the web pages and changing the name, address and password.
+- Restarting, with the settings kept, and restoring the factory settings.
+- Updating from one version to another by TFTP.
+
+Settings and updates are lost when you quit Renode, because nothing writes them back to
+`flash.bin`.
 
 The GS108Ev2 and GS108Ev3 firmware also starts and answers DHCP, ARP, ping and NSDP, but only
 with `cpu SkipUnknownRom true`. It needs a ROM inside the Broadcom chip that is not available,
@@ -111,8 +117,7 @@ of the stand-in. See [docs/gs108e-hardware.md](docs/gs108e-hardware.md#renode-mo
 
 What does not work yet:
 
-- Logging in and the pages behind the login have not been tested, on any model.
-- The switch does not restart when the firmware asks it to.
+- Most of the pages behind the GS105PE login, and logging in on the GS108E, have not been tested.
 - VLANs have no effect on forwarding in either model, and the GS105PE model does not learn
   MAC addresses.
 

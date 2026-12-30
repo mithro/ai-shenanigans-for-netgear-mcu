@@ -1,6 +1,8 @@
 # Boots a GS105PE flash image built by tools/mkflash.py:
 #   renode -e '$flash=@flash.bin; i @renode/gs105pe.resc; start'
+# $platform is only needed for another flash size
 $flash?=@flash.bin
+$platform?=$ORIGIN/gs105pe.repl
 
 include $ORIGIN/Mcs51.cs
 include $ORIGIN/RTL8367N_Net.cs
@@ -8,5 +10,5 @@ include $ORIGIN/RTL8367N.cs
 
 using sysbus
 mach create "gs105pe"
-machine LoadPlatformDescription $ORIGIN/gs105pe.repl
+machine LoadPlatformDescription $platform
 sysbus LoadBinary $flash 0x02000000

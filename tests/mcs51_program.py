@@ -116,3 +116,28 @@ def write_bad_frame_flash(path):
         code += [0x75, sfr, value]
     with open(path, "wb") as f:
         f.write(bytes([0x00, 0x40] + code + [0x80, 0xFE]).ljust(0x4000, b"\xff"))
+
+
+def _mov(*pairs):
+    """MOV direct,#data for each (SFR, value)."""
+    return [x for sfr, value in pairs for x in (0x75, sfr, value)]
+
+
+# Write enable, then program 11 22 33 44 at flash 0x1000fe, across a 256-byte page end
+PAGE_PROGRAM = _mov((0x9E, 0x18), (0xB2, 0x06), (0x80, 0x04),
+                    (0xA9, 0xFE), (0xAA, 0x00), (0xAB, 0x10),
+                    (0xAC, 0x11), (0xAD, 0x22), (0xAE, 0x33), (0xAF, 0x44),
+                    (0x9E, 0x0C), (0xB2, 0x02), (0x80, 0x04))
+# Write 1 to switch register 0x1322
+CHIP_RESET = _mov((0xA2, 0x13), (0xA3, 0x22), (0xA4, 0x00), (0xA5, 0x01), (0xA0, 0x03))
+FLASH_PROGRAMS = {
+    # Ends with PSBANK 22, which shows flash 0x100000 at 0x4000, and SJMP $
+    "page end": PAGE_PROGRAM + _mov((0x96, 0x16)) + [0x80, 0xFE],
+    # The flash must stay as it was: nothing after the reset request may run
+    "after reset request": CHIP_RESET + PAGE_PROGRAM + [0x80, 0xFE],
+}
+
+
+def write_flash_program(path, name):
+    with open(path, "wb") as f:
+        f.write(bytes([0x00, 0x40] + FLASH_PROGRAMS[name]).ljust(0x200000, b"\xff"))

@@ -24,11 +24,22 @@ Flash address of a code address:
 The first two flash bytes (`00 40`) are the size of the shared window that the
 chip loads at power-on (P).
 
-## Flash layout (2 MB)
+## Flash layout
 
-The size is inferred: every version keeps its data at 0x1fc000 and 0x1ff000. The
-GS105Ev2 has the same data at 0xfc000 and 0xff000 of a 1 MB flash. A 1 MB flash
-that ignores the top address bit would look the same to the firmware.
+**The size of the GS105PE's flash is not known: 1 MB or 2 MB.** The firmware cannot tell
+them apart:
+
+- Every version keeps the MAC address at 0x1fc000 and the settings at 0x1ff000, and the
+  loader's flash routine refuses addresses above 0x200000 (F). That looks like 2 MB.
+- The GS105Ev2 firmware in the published dump has the same addresses in its code, but the
+  dump is 1 MB with this data at 0xfc000 and 0xff000 (D). So that flash seems to ignore the
+  address bit it does not have, when reading and when writing (I). The dump's author
+  describes a switch converted with a 1 MB 25Q80, so Netgear's own part may differ.
+- All 10 versions end below 0xf0000, so they fit in 1 MB. No read of the flash ID was found.
+
+The simulation uses 2 MB and wraps addresses at the size of the part. V1.6.0.17 also boots
+and keeps its settings with a 1 MB flash (`mkflash.py --size 1`). The flash ID in the
+model is a placeholder for a 2 MB part.
 
 | Flash | Contents | Source |
 |---|---|---|
@@ -55,6 +66,7 @@ part. `tools/mkflash.py` builds a complete image from the loader and an update f
 
 Both formulas match all 10 published files, and the payload one also matches the
 GS105Ev2 dump. They are plain sums, so they detect damage, not tampering.
+The GS105Ev2 dump has the magic number 0x21436587 instead (D).
 The first 0x2ffe payload bytes are the shared part, the rest starts at bank 3.
 
 ## Special function registers
@@ -92,7 +104,8 @@ Register 0x1300 is the chip number. The firmware has separate code for the numbe
 0x0276, 0x0597 and 0x6367; the simulation returns 0 and so takes the other path (F).
 Which number a real GS105PE returns is not known.
 
-Writing bit 0 of 0x1322 restarts the chip (P). Bit 5 is pulsed before the packet DMA
+Writing bit 0 of 0x1322 restarts the chip (P). The simulation resets the 8051, its RAM and
+all switch registers, and keeps the flash. The 8051 stops at once (I). Bit 5 is pulsed before the packet DMA
 is set up, so it probably resets that block (I).
 
 **Clock.** Bits 4-6 of register 0x1336 select the 8051 clock: 0 = 200 MHz,
@@ -105,6 +118,22 @@ timer 0 to a 5 ms tick.
 The firmware restores the factory settings and restarts the chip when GPIO 1 reads
 low for some seconds (F). It is the reset button on the GS105Ev2 according to
 Realtek_switch_hacking, so probably here too (I).
+
+## Restart, loader mode and firmware update
+
+Seen in the simulation (F):
+
+- Rebooting and restoring the factory settings, from the web page or with the reset button,
+  end with a chip reset. The loader then checks the image and starts it.
+- Loader mode is entered without a chip reset. The runtime writes 5555, 1234, 5678, aaaa to
+  registers 0x172e-0x1731 and its IP address, netmask and gateway to 0x1723-0x1728, and
+  jumps to the loader, which then waits for an update.
+- The loader has a routine that clears the four numbers (bank 1, 0xdc75), but nothing was
+  found that calls it. The loader resets the chip after an update, so a chip reset must clear
+  them, or the new firmware would never start (I).
+- Loader mode is requested by the web page `/fwug.cgi`, or by an NSDP write of 01 to tag 0x0010.
+- The loader takes the update file by TFTP on port 69, in 512-byte blocks. It then resets
+  the chip and the new version starts.
 
 ## Packets to and from the 8051
 
@@ -163,6 +192,16 @@ Seen in the simulation with every version:
 - DHCP is on by default.
 - NSDP and the web login page (`/login.cgi`) answer without further setup.
 
+Seen with V1.4.0.2, V1.5.0.5 or V1.6.0.17:
+
+- The default password is `password`, as Netgear documents. Up to V1.6.0.3 the login page
+  sends the password as it is. From V1.6.0.4 it sends the MD5 of the password mixed with a
+  number from the page.
+- V1.6.0.17 sends web requests without a `Referer` header back to the start page.
+- When the IP address is changed on the web page, the answer comes from the new address.
+- In V1.6.0.17 the web page shows management by the Plus Utility and its TFTP transfer as
+  disabled by default. Discovery by NSDP still works.
+
 Seen with V1.6.0.17, not checked with the others:
 
 - One ARP request with sender address 192.168.0.239 goes out before the first DHCP
@@ -176,7 +215,8 @@ Seen with V1.6.0.17, not checked with the others:
 - Switching is minimal: no VLANs, spanning tree, mirroring, address learning or
   counters. L2 table reads for "next entry" are not modelled.
 - Transmission takes no time.
-- A chip reset request only logs a warning.
+- A chip reset takes no time and does not take the links down. RAM is cleared; whether the
+  real chip does that is not known.
 - Hold the reset button with `cpu ResetButton true`.
 - Unmodelled registers read back whatever was last written, and start at zero.
   That includes the chip ID, and the PHY identification values are placeholders.
