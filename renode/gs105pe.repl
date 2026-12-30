@@ -29,4 +29,4 @@ cpu: CPU.RTL8367N @ sysbus
     xdata: xdata
     switchCore: switchCore
     uart: uart
-    PerformanceInMips: 15
+    PerformanceInMips: 8

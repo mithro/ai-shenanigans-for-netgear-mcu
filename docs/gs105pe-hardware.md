@@ -75,7 +75,7 @@ The first 0x2ffe payload bytes are the shared part, the rest starts at bank 3.
 | b3-b7 | Packet DMA, see below | F, P |
 | 93 | GPIO 0-7 direction, 1 = output | F, I |
 | 95 | GPIO 0-7 input | F, I |
-| bb | Return bank, see below | F, I |
+| bb | Return bank, see below | F, P |
 | 91, b9, ba, e8 | Used, meaning not known | F |
 
 **BB behaves as a stack (I).** Calls between banks do `MOV BB,96`, switch bank,
@@ -94,6 +94,11 @@ Which number a real GS105PE returns is not known.
 
 Writing bit 0 of 0x1322 restarts the chip (P). Bit 5 is pulsed before the packet DMA
 is set up, so it probably resets that block (I).
+
+**Clock.** Bits 4-6 of register 0x1336 select the 8051 clock: 0 = 200 MHz,
+1 = 125 MHz, 2 = 100 MHz, 4 = 62.5 MHz, others 20.8 MHz (the runtime's table, F). The
+loader writes 0x41, so the firmware runs at 62.5 MHz. It reads the field back to set
+timer 0 to a 5 ms tick.
 
 ## Reset button
 
@@ -174,6 +179,18 @@ Seen with V1.6.0.17, not checked with the others:
 - Hold the reset button with `cpu ResetButton true`.
 - Unmodelled registers read back whatever was last written, and start at zero.
   That includes the chip ID, and the PHY identification values are placeholders.
-- Instruction timing is an average (15 MIPS at an assumed 125 MHz clock), not
-  cycle accurate. The 5 ms system tick is derived from that clock.
-- The loader is always V1.4.0.5, the only one Netgear published.
+- Instruction timing is an average (8 MIPS), not cycle accurate. Timers follow the
+  clock that the firmware selects.
+- Transmitted serial data takes no time. Received bytes arrive 174 us apart.
+- SFR 97 does nothing. It maps flash into XDATA 0x4000-0xbfff when it is 1 (P), which
+  is the value after reset, and the firmware clears it early.
+- The loader is always `GS105PE_loader_V1.4.0.5.bin`. Netgear also published
+  `GS105PE_loader_V1.4.0.5-VB.bin`, which has not been run here.
+
+## Two loaders: do not mix them up
+
+Netgear published two different V1.4.0.5 loaders, one with `-VB` in its name. The
+V1.5.0.5 release notes say that the wrong one makes the switch inoperable. The name
+suggests that `-VB` belongs to the RTL8367N-VB chip (I); which switches have that chip
+is not known. According to the same notes, the web page of V1.5.0.4 and later names the
+loader that the switch needs. Do not write a loader to a real switch without that.

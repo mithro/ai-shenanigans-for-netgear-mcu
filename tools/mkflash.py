@@ -20,6 +20,8 @@ MAGIC = 0x12345678
 
 def parse_image(data):
     """Check both checksums and return the payload."""
+    if len(data) < HEADER + SPLIT:
+        raise ValueError(f"image is too short: {len(data)} bytes")
     magic, length, hdr_sum, payload_sum = struct.unpack(">4I", data[:16])
     header, payload = data[:HEADER], data[HEADER:]
     if magic != MAGIC:
@@ -37,6 +39,8 @@ def parse_image(data):
 
 def build(loader, image, mac):
     payload = parse_image(image)
+    if loader[:2] != b"\x00\x40":
+        raise ValueError("not a loader: it does not start with 00 40")
     if len(loader) > 0x1C000:
         raise ValueError("loader overlaps the runtime image")
     if 0x1C000 + len(payload) - SPLIT > 0x1FC000:
@@ -65,8 +69,12 @@ def main():
         loader = f.read()
     with open(a.image, "rb") as f:
         image = f.read()
+    try:
+        flash = build(loader, image, mac)
+    except ValueError as e:
+        sys.exit(f"mkflash: {e}")
     with open(a.output, "wb") as f:
-        f.write(build(loader, image, mac))
+        f.write(flash)
 
 
 if __name__ == "__main__":
