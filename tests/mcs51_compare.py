@@ -190,7 +190,20 @@ def _count_at(addr):
 SCENARIOS = [
     ("reset values", SELF, {}, [], 1,
      dict(SP=0x07, IP=0x80, CKCON=0x01, IE=0, TCON=0, TMOD=0, T2CON=0, PSW=0, ACC=0, B=0, DPL=0, DPH=0)),
-    ("reset clears a latched edge", _mov(TCON, 0x01) + SELF, {}, [(1, INT0_, 1), (3, RESET_, 0)], 4, dict(TCON=0)),
+
+    # Reset with an interrupt input.  DW8051 databook, tables 3-3 and SFR reset values: reset clears IT0,
+    # and with IT0 = 0, "IE0 is set when the int0_n pin is low and cleared when the int0_n pin is high".
+    # Intel's MCS-51 manual agrees: the external source controls the flag of a level-activated interrupt.
+    # Not confirmed on hardware: that the RTL8367N has a DW8051, or behaves like one here, is an inference.
+    ("reset: an input still held is a level request", _mov(TCON, 0x01) + SELF, {},
+     [(1, INT0_, 1), (3, RESET_, 0)], 4, dict(TCON=0x02)),
+    ("reset clears a latched edge", _mov(TCON, 0x01) + SELF, {},
+     [(1, INT0_, 1), (2, INT0_, 0), (3, RESET_, 0)], 4, dict(TCON=0)),
+    # The program runs again after the reset and turns on edge mode and the interrupt
+    ("reset: an old edge does not interrupt later", _mov(TCON, 0x01) + _mov(0x31, 0) * 4 + _mov(IE, 0x81) + SELF,
+     {0x03: _count_at(0x30)}, [(1, INT0_, 1), (2, INT0_, 0), (3, RESET_, 0)], 20, {0x30: 0, "TCON": 0x01}),
+    ("reset: an input held since before is not a new edge", _mov(TCON, 0x01) + _mov(0x31, 0) * 4 + _mov(IE, 0x81) + SELF,
+     {0x03: _count_at(0x30)}, [(1, INT0_, 1), (3, RESET_, 0)], 20, {0x30: 0, "TCON": 0x01}),
 
     # External interrupts
     ("edge: one request per falling edge", _mov(TCON, 0x01) + _mov(IE, 0x81) + SELF, {0x03: _count_at(0x30)},
