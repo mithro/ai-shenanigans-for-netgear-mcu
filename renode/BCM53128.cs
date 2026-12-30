@@ -923,7 +923,20 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public void Reset()
         {
             Array.Clear(data, 0, data.Length);
+            Array.Clear(vlans, 0, vlans.Length);
             seen.Clear();
+            ResetButtonPressed = resetButtonPressed;
+        }
+
+        // The firmware restores factory defaults after ten reads 200 ms apart with this bit clear
+        public bool ResetButtonPressed
+        {
+            get => resetButtonPressed;
+            set
+            {
+                resetButtonPressed = value;
+                data[0x0180] = (byte)((data[0x0180] & ~0x10) | (value ? 0 : 0x10));
+            }
         }
 
         public byte ReadByte(long offset) => data[offset];
@@ -953,6 +966,43 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 data[(page << 8) | ((register + i) & 0xff)] = value[value.Length - 1 - i];
             }
+            Execute(page, register);
+        }
+
+        // Registers that start an operation.  Linux waits for these bits to clear.
+        private void Execute(int page, int register)
+        {
+            var offset = (page << 8) | register;
+            switch(offset)
+            {
+            case 0x0580:    // VLAN table: index at 81, entry at 83
+                if((data[offset] & 0x80) == 0)
+                {
+                    return;
+                }
+                var entry = (data[0x0581] | (data[0x0582] << 8)) & 0xfff;
+                switch(data[offset] & 3)
+                {
+                case 0: Array.Copy(data, 0x0583, vlans, entry * 4, 4); break;
+                case 1: Array.Copy(vlans, entry * 4, data, 0x0583, 4); break;
+                case 2: Array.Clear(vlans, 0, vlans.Length); break;
+                }
+                data[offset] &= 0x7f;
+                break;
+            case 0x0500:    // address table: no addresses are learned, so reads find nothing
+                if((data[offset] & 0x81) == 0x81)
+                {
+                    Array.Clear(data, 0x0510, 0x40);
+                }
+                data[offset] &= 0x7f;
+                break;
+            case 0x0550:    // address table search: ends at once
+                data[offset] = 0;
+                break;
+            case 0x0088:    // age out addresses
+                data[offset] &= 0x7f;
+                break;
+            }
         }
 
         // PHY registers are 16 bits wide, at page 10 + port, register 2 * n (Linux b53)
@@ -974,6 +1024,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public bool HasLink(int port) => ((data[0x0100] | (data[0x0101] << 8)) >> port & 1) != 0;
 
         private readonly byte[] data = new byte[0x10000];
+        private bool resetButtonPressed;
+        private readonly byte[] vlans = new byte[4 * 4096];
         private readonly HashSet<int> seen = new HashSet<int>();
     }
 }
