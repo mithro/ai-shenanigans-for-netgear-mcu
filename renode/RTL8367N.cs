@@ -711,6 +711,12 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             if(write)
             {
+                if(index < 0 && l2Entries.Count >= L2Size)
+                {
+                    this.Log(LogLevel.Warning, "L2 table is full, entry dropped");
+                    registers[TableStatus] = 0;
+                    return;
+                }
                 if(index < 0)
                 {
                     index = Enumerable.Range(0, L2Size).First(i => !l2Entries.ContainsKey(i));

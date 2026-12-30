@@ -153,7 +153,7 @@ and B5/B6 the ring address, low byte first; bit 15 is set to transmit (F, P).
 Each frame has an 8-byte header: sequence number, flags, 4 bytes, length (big
 endian here, little endian in RTLPlayground's notes) (F). Received: flag bit 0 marks a bad frame (F). Sent: the flags are always 7 and
 the firmware leaves the IP, ICMP, TCP and UDP checksums at 0, so the chip must fill
-them in. RTLPlayground says that flags of 7 turn this on for the IP header and TCP (P);
+them in. RTLPlayground says that flags of 7 enable "header and TCP checksum offloading" (P);
 for ICMP and UDP it is inferred (I). Whether the received length includes the Ethernet checksum is not known.
 
 ## Network behaviour of the firmware
