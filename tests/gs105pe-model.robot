@@ -113,7 +113,6 @@ Should Keep Time And Store Settings
     ${seconds}=         Evaluate  int($end.strip(), 0) - int($start.strip(), 0)
     Should Be Equal As Integers  ${seconds}  3
     Settings Should Be Stored
-    Should Not Be In Log  past the end
     Should Not Be In Log  outside the range
 
 Should Reset The Chip And Keep The Flash

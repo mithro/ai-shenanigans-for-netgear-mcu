@@ -82,7 +82,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             }
             // Shared window: skips the 2-byte prefetch size at the start of the flash
             var offset = address < 0x4000 ? address + 2 : address + ((int)Bank - 1) * 0xc000;
-            return offset < code.Length ? code[offset] : (byte)0xff;
+            return code[offset < code.Length ? offset : offset % code.Length];
         }
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -269,23 +269,15 @@ namespace Antmicro.Renode.Peripherals.CPU
             }
         }
 
-        private byte ReadFlash(int address)
-        {
-            if(address >= flash.Size)
-            {
-                this.Log(LogLevel.Warning, "Flash read past the end at {0:x6}", address);
-                return 0xff;
-            }
-            return flash.ReadByte(address);
-        }
+        // The part ignores address bits it does not have: the GS105Ev2 firmware uses 0x1fc000
+        // and 0x1ff000, but the dump of its 1 MB flash has that data at 0xfc000 and 0xff000
+        private int Wrap(int address) => (int)(address % flash.Size);
+
+        private byte ReadFlash(int address) => flash.ReadByte(Wrap(address));
 
         private void Program(int address, byte value)
         {
-            if(address >= flash.Size)
-            {
-                this.Log(LogLevel.Warning, "Flash write past the end at {0:x6} is lost", address);
-                return;
-            }
+            address = Wrap(address);
             flash.WriteByte(address, value);
             if(code != null)
             {
