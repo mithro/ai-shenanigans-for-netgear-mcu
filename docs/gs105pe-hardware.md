@@ -113,6 +113,28 @@ is set up, so it probably resets that block (I).
 loader writes 0x41, so the firmware runs at 62.5 MHz. It reads the field back to set
 timer 0 to a 5 ms tick.
 
+**Serial port.** 8N1 on the standard 8051 port with timer 2 as baud rate generator: T2CON is 0x34 and
+the reload value (CB:CA) is 65536 - clock / (32 * 57600). The loader rounds this to 0xffdf, which is
+59186 baud at 62.5 MHz (F).
+
+**First writes of the loader (F).** SFR B9 = 0 and BA = 0x80, PSBANK = 1, register 0x130c = 0x1470, 0x1336 =
+0x0041, SFR 8E (CKCON) = 0, SFR 97 = 0, then the serial port. What B9, BA and 0x130c do is not known.
+
+**PHY access.** Besides the direct way there is an indirect one: address (`0x2000 | phy << 5 | register`)
+in 0x1f02, then 1 to 0x1f00, wait until 0x1f01 is 0, result in 0x1f04 (P: `rtl8365mb.c`).
+
+## Reading the flash
+
+1. Wait until bit 0 of SFR 80 is 0.
+2. Put the flash command in B1, the address in AB, AA, A9 (high byte first) and the number of data bytes (up to 4)
+   in 9E. Bit 4 of 9E leaves out the address. Bit 3 selects a write command from B2 instead.
+3. Set bit 2 of SFR 80, wait for bit 0 again, and read AC to AF.
+
+SFR 9A is the mode and 9D the number of dummy cycles (P). The firmware reads the status with command 05 and
+9E = 0x11. It reads data with command BB (two data lines), 9A = 0x18 and 9D = 4. Before a write it sets 9A and 9D
+to 0 (F). RTLPlayground uses two more reads on the related RTL837x: data with command 0B, 9A = 0 and 9D = 8,
+and the JEDEC ID with command 9F, 9E = 0x13 and both at 0 (P).
+
 ## Reset button
 
 The firmware restores the factory settings and restarts the chip when GPIO 1 reads
@@ -169,7 +191,8 @@ RTLPlayground, at other addresses.
 | 0x1a0c | Write 1: received frame is done | F, P |
 | 0x1a0d | Write 1: transmit | F, P |
 | 0x1a0e, 0f | Interrupt status (write 1 to clear) and mask, bit 7 = received | F, I |
-| 0x1a15 | Bit 0: receiver on | I |
+| 0x1a15 | Bit 0: receiver on. The firmware writes 3 | I |
+| 0x1a16, 17, 48, 5c | Set to 1, 0, 4 and 1 before 0x1a15. Meaning not known | F |
 | 0x1a44, 45 | Last slot of the transmit ring (0x3fe) | I |
 | 0x1a46, 47 | Last slot of the receive ring (0x2ff, so 0x1800 bytes) | F, P |
 | 0x1a50, 51 | Slot of the next received frame | F |
@@ -209,8 +232,21 @@ Seen with V1.6.0.17, not checked with the others:
 - ARP requests that arrive within about 1 ms after the DHCP acknowledgement are ignored.
 - LLDP frames go out every 2 seconds on ports with a link.
 
+## Switching
+
+| Register | Use | Source |
+|---|---|---|
+| 0x0890, 91, 92 | Ports that get unknown unicast, unknown multicast and broadcast frames | F, I |
+| 0x08a2 + port | Ports that this port may send to | F, P |
+| 0x0a00 | Spanning tree state of instance 0, 2 bits per port, port 7 in bits 14-15: 0 = disabled, 1 = blocking, 2 = learning, 3 = forwarding | P |
+| 0x1219 | Mask of CPU ports, 0x80 | F, P |
+| 0x0a02, 04, ... | The same for the other instances. Netgear's firmware sets ports 0-4 to forwarding in each, one port at a time, and does not touch port 7 | F, P |
+| 0x1352 + port | Link status: bits 0-1 speed (0 = 10, 1 = 100, 2 = 1000), bit 2 full duplex, bit 4 link | F, P |
+
 ## Limits of the simulation
 
+- [firmware-open/README.md](../firmware-open/README.md#hardware-tests) lists programs that
+  check many of these guesses on a real switch.
 - A port has a link, always 1000 Mbit/s full duplex, while something is attached to it.
 - Switching is minimal: no VLANs, spanning tree, mirroring, address learning or
   counters. L2 table reads for "next entry" are not modelled.
