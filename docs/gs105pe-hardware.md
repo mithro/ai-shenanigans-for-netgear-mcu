@@ -130,9 +130,10 @@ in 0x1f02, then 1 to 0x1f00, wait until 0x1f01 is 0, result in 0x1f04 (P: `rtl83
    in 9E. Bit 4 of 9E leaves out the address. Bit 3 selects a write command from B2 instead.
 3. Set bit 2 of SFR 80, wait for bit 0 again, and read AC to AF.
 
-The firmware reads the status with command 05 and 9E = 0x11. It reads data with command BB (two data lines),
-9A = 0x18 and 9D = 4. Before a write it sets 9A and 9D to 0 (F). So command 03 with both at 0 should be
-a plain read, and command 9F with 9E = 0x13 should give the JEDEC ID (I); the firmware does neither.
+SFR 9A is the mode and 9D the number of dummy cycles (P). The firmware reads the status with command 05 and
+9E = 0x11. It reads data with command BB (two data lines), 9A = 0x18 and 9D = 4. Before a write it sets 9A and 9D
+to 0 (F). RTLPlayground uses two more reads on the related RTL837x: data with command 0B, 9A = 0 and 9D = 8,
+and the JEDEC ID with command 9F, 9E = 0x13 and both at 0 (P).
 
 ## Reset button
 
@@ -237,15 +238,15 @@ Seen with V1.6.0.17, not checked with the others:
 |---|---|---|
 | 0x0890, 91, 92 | Ports that get unknown unicast, unknown multicast and broadcast frames | F, I |
 | 0x08a2 + port | Ports that this port may send to | F, P |
-| 0x0a00 | Spanning tree state, 2 bits per port, 3 = forwarding | F, P |
+| 0x0a00 | Spanning tree state of instance 0, 2 bits per port, port 7 in bits 14-15: 0 = disabled, 1 = blocking, 2 = learning, 3 = forwarding | P |
 | 0x1219 | Mask of CPU ports, 0x80 | F, P |
+| 0x0a02, 04, ... | The same for the other instances. Netgear's firmware sets ports 0-4 to forwarding in each, one port at a time, and does not touch port 7 | F, P |
 | 0x1352 + port | Link status: bits 0-1 speed (0 = 10, 1 = 100, 2 = 1000), bit 2 full duplex, bit 4 link | F, P |
 
 ## Limits of the simulation
 
 - [firmware-open/README.md](../firmware-open/README.md#hardware-tests) lists programs that
   check many of these guesses on a real switch.
-
 - A port has a link, always 1000 Mbit/s full duplex, while something is attached to it.
 - Switching is minimal: no VLANs, spanning tree, mirroring, address learning or
   counters. L2 table reads for "next entry" are not modelled.
