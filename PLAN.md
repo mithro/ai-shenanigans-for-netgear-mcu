@@ -11,7 +11,7 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 | Device | Switch chip | Firmware here | State |
 |---|---|---|---|
 | GS105PE | Realtek RTL8367N/B | 10 versions + loader | answers ping, DHCP, NSDP and web in Renode |
-| GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | not started |
+| GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | layout documented; needs the mask ROM to boot |
 
 ## Steps
 
@@ -27,9 +27,10 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 5. **GS105PE hardware document**: registers, GPIOs, LEDs, reset button, PoE
    pass-through, flash, serial port. Mark each fact as seen in firmware, taken
    from a public source, or measured on hardware.
-6. **GS108E**: map its memory banks and find out how much it depends on the
-   Broadcom mask ROM. That ROM is not in the update files. If the firmware needs
-   it, it has to be read from a real switch or replaced by a model.
+6. **GS108E**: memory banks mapped (`docs/gs108e-hardware.md`). Both versions call
+   the Broadcom mask ROM about 10,000 instructions after reset, and it is not in
+   the update files. Next: decide whether to read it from a real switch or write
+   a stand-in.
 7. **Hardware comparison tests**: small 8051 programs that print results over
    the serial port and run the same way in Renode and on a real switch.
 8. **Open firmware**: minimal firmware built with SDCC, developed in Renode.
