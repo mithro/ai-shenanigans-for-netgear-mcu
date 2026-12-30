@@ -182,8 +182,8 @@ Should Disable A Port
     Frame Should Reach  2  broadcast  1  3
 
 Should Set The Speed Of A Port
-    # The page works from the PHY registers.  The chip's own port status has bits 0-1 = speed
-    # (0 = 10, 1 = 100, 2 = 1000 Mbit/s), 2 = full duplex, 4 = link, 7 = negotiated.
+    # The page shows the speed from the chip's port status: bits 0-1 = speed (0 = 10, 1 = 100,
+    # 2 = 1000 Mbit/s), 2 = full duplex, 4 = link, 7 = negotiated.
     Boot And Log In
     Port Becomes        2  Up  1000M
     Port Status Should Be  2  0x96

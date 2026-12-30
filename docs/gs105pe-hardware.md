@@ -244,7 +244,7 @@ port has 124 words; bytes received start at 0, checksum errors at 4, bytes sent 
 
 **Port settings.** Disabling a port sets the power-down bit in PHY register 0. Fixed speeds
 are set there and in PHY registers 4 and 9 (F). 0x1352 + port is the status: bits 0-1 speed,
-2 full duplex, 4 link, 7 negotiated (P; the firmware's page works from the PHY registers).
+2 full duplex, 4 link, 7 negotiated (P). The status page shows the speed from there (F).
 
 **Rates** count in 8 kbit/s, with 17 bits in two registers; all ones is "no limit" (F, P).
 
@@ -255,6 +255,10 @@ are set there and in PHY registers 4 and 9 (F). 0x1352 + port is the status: bit
 | 0x0a40-43 | Ports with a limit for broadcast, multicast, unknown unicast, unknown multicast | F, P |
 | 0x0a44, 4c, 54, 5c up | Meter for each port and kind. Port p uses meters 12 + 4p to 15 + 4p | F, P |
 | 0x1400 + 2 * n | Rate of meter n | F, P |
+
+When the storm limits are switched on without choosing a rate, the firmware sets the rates to 0 (F).
+The simulation then blocks these frames after the first burst, also on the way to the 8051;
+what the chip does with a rate of 0 is not known.
 
 **Loop detection.** The firmware switches on the chip's own detection in 0x18e0 (0x400d), with
 the switch's MAC address in 0x18e8-ea and 2000 ms in 0x18e2 and 0x18e3 (F, P). In the simulation it then
