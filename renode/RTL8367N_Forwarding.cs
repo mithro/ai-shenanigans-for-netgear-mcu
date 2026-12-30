@@ -54,7 +54,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 }
                 for(var tree = 0; tree < 16; tree++)
                 {
-                    registers[PortStates + 2 * tree] = 0xffff;
+                    registers[PortStates + 2 * tree] = 0xc000;
                 }
             }
         }

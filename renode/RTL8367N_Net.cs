@@ -26,7 +26,21 @@ namespace Antmicro.Renode.Peripherals.Network
         {
         }
 
-        public void ReceiveFrame(EthernetFrame frame) => Received?.Invoke(frame.Bytes);
+        public void ReceiveFrame(EthernetFrame frame)
+        {
+            byte[] data;
+            try
+            {
+                data = frame.Bytes;
+            }
+            catch(Exception e)
+            {
+                // Renode's packet library also throws here for some frames with broken contents
+                this.Log(LogLevel.Warning, "Could not read a received frame: {0}", e.Message);
+                return;
+            }
+            Received?.Invoke(data);
+        }
 
         public void Send(byte[] data)
         {

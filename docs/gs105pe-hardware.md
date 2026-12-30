@@ -234,7 +234,7 @@ snooping, and are not modelled.
 | 0x0a20-27 | Most addresses that a port may learn. Never written, assumed to be 0x840 after reset | P, I |
 | 0x0890-92 | Ports that get unknown unicast, unknown multicast and broadcast frames | F, P |
 | 0x0a00 + 2 * n | Port states of filtering ID (spanning tree instance) n, 2 bits per port, port 7 in bits 14-15: 0 disabled, 1 blocking, 2 learning, 3 forwarding. The firmware reads each register, sets ports 0-4 to forwarding one at a time, and does not touch port 7 | F, P |
-| | The simulation starts with all ports forwarding, because the 8051's port has to work | I |
+| | The simulation starts with port 7 forwarding and the others disabled, because the 8051's port works without a setting | I |
 | 0x08a2 + port | Ports that this port may send to | F, P |
 | 0x1219 | Mask of CPU ports, 0x80 | F, P |
 

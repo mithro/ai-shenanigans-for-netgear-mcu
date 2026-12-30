@@ -256,12 +256,11 @@ Should Notice A Pulled Cable
     Check Learning
     Execute Command     sysbus.port2 Unplugged true
     Port Becomes        2  Down
-    # The addresses of other ports stay
-    Frame Should Reach  3  1  1
-    # The address went with the link, so this is flooded
-    Frame Should Reach  1  2  3
+    Frame Should Reach  3  broadcast  1
     Execute Command     sysbus.port2 Unplugged false
     Port Becomes        2  Up  1000M
+    # The address of host 2 went with the link, those of other ports stayed
+    Frame Should Reach  3  1  1
     Frame Should Reach  1  2  2  3
 
 Should Limit The Rate Of A Port
