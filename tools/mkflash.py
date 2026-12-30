@@ -6,7 +6,7 @@ On-flash layout (see docs/gs105pe-hardware.md):
   0x000000  loader (first two bytes: size of the shared window, 0x4000)
   0x001002  runtime payload bytes 0x0000-0x2ffd  -> code 0x1000-0x3ffd
   0x01c000  runtime payload bytes 0x2ffe-...     -> PSBANK 3, 4, ... at 0x4000
-  0x0fc000  MAC address
+  0x1fc000  MAC address
 """
 import argparse
 import struct
@@ -14,12 +14,14 @@ import sys
 
 HEADER = 20
 SPLIT = 0x2FFE
-FLASH_SIZE = 0x100000
+FLASH_SIZE = 0x200000
 MAGIC = 0x12345678
 
 
 def parse_image(data):
     """Check both checksums and return the payload."""
+    if len(data) < HEADER + SPLIT:
+        raise ValueError(f"image is too short: {len(data)} bytes")
     magic, length, hdr_sum, payload_sum = struct.unpack(">4I", data[:16])
     header, payload = data[:HEADER], data[HEADER:]
     if magic != MAGIC:
@@ -37,9 +39,11 @@ def parse_image(data):
 
 def build(loader, image, mac):
     payload = parse_image(image)
+    if loader[:2] != b"\x00\x40":
+        raise ValueError("not a loader: it does not start with 00 40")
     if len(loader) > 0x1C000:
         raise ValueError("loader overlaps the runtime image")
-    if 0x1C000 + len(payload) - SPLIT > 0xFC000:
+    if 0x1C000 + len(payload) - SPLIT > 0x1FC000:
         raise ValueError("runtime image overlaps the settings area")
     if any(loader[0x1002:0x4000]):
         raise ValueError("loader's hole at 0x1002-0x3fff is not empty")
@@ -47,7 +51,7 @@ def build(loader, image, mac):
     flash[: len(loader)] = loader
     flash[0x1002:0x4000] = payload[:SPLIT]
     flash[0x1C000 : 0x1C000 + len(payload) - SPLIT] = payload[SPLIT:]
-    flash[0xFC000:0xFC006] = mac
+    flash[0x1FC000:0x1FC006] = mac
     return bytes(flash)
 
 
@@ -65,8 +69,12 @@ def main():
         loader = f.read()
     with open(a.image, "rb") as f:
         image = f.read()
+    try:
+        flash = build(loader, image, mac)
+    except ValueError as e:
+        sys.exit(f"mkflash: {e}")
     with open(a.output, "wb") as f:
-        f.write(build(loader, image, mac))
+        f.write(flash)
 
 
 if __name__ == "__main__":

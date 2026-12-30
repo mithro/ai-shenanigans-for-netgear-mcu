@@ -3,6 +3,7 @@
 $flash?=@flash.bin
 
 include $ORIGIN/Mcs51.cs
+include $ORIGIN/RTL8367N_Net.cs
 include $ORIGIN/RTL8367N.cs
 
 using sysbus

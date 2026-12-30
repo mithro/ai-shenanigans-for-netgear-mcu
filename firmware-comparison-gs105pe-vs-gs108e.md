@@ -279,7 +279,7 @@ All three firmwares support:
 /cable_test.cgi                             # Cable diagnostics
 /firmware_update.cgi                        # Firmware upgrade
 /factory_default.cgi                        # Factory reset
-/register_debug.cgi                         # Direct register R/W (removed in V1.6.0.17)
+/register_debug.cgi                         # Direct register R/W (removed in V1.6.0.4)
 /produce_burn.cgi                           # Manufacturing/provisioning
 ```
 
@@ -304,14 +304,14 @@ NtgrSmartSwitchRock
 
 ### 5.3 Register Debug Interface
 
-GS105PE V1.4.0.2 through V1.6.0.10 include `/register_debug.cgi`, a hidden page allowing
+GS105PE V1.4.0.2 through V1.6.0.3 include `/register_debug.cgi`, a hidden page allowing
 direct read/write access to switch registers:
 ```html
 Register Address: 0x1b0c
 Bit Mask: 0x30
 Value: 3
 ```
-This was removed in V1.6.0.17.
+This was removed in V1.6.0.4.
 
 ### 5.4 Backdoor Key Mechanism
 

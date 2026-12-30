@@ -635,7 +635,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 var clock = PopArgument(4);
                 this.Log(LogLevel.Info, "Serial port: {0} baud, clock {1} Hz", LongArgument1, clock);
                 uart.SetBaudRate(LongArgument1);
-                ClockMhz = (clock + 500000) / 1000000;
+                ClockKhz = (clock + 500) / 1000;
                 uart.Control = 0x52;    // mode 1, receiver on, ready to send
                 return true;
             });

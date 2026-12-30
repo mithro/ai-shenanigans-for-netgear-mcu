@@ -71,5 +71,8 @@ def dis(b,p,pc):
 if __name__=='__main__':
     b=open(sys.argv[1],'rb').read(); base=int(sys.argv[2],16)  # file offset - pc
     pc=int(sys.argv[3],16); end=int(sys.argv[4],16)
+    if pc+base<0 or end+base>len(b): sys.exit('dis8051: range is outside the file')
     while pc<end:
-        t,n=dis(b,pc+base,pc); print('%04x %-8s %s'%(pc,b[pc+base:pc+base+n].hex(),t)); pc+=n
+        t,n=dis(b,pc+base,pc)
+        if pc+base+n>len(b): t='(cut off by the end of the file)'
+        print('%04x %-8s %s'%(pc,b[pc+base:pc+base+n].hex(),t)); pc+=n
