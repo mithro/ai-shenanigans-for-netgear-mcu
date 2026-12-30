@@ -108,10 +108,10 @@ that includes guesses: see [docs/gs108e-hardware.md](docs/gs108e-hardware.md#ren
 
 What does not work yet:
 
-- Logging in and the pages behind the login have not been tested.
+- Logging in and the pages behind the login have not been tested, on any model.
 - The switch does not restart when the firmware asks it to.
-- VLANs and MAC address learning are missing.
-- VLANs do not affect forwarding in the GS108E model either, and its web login is untested.
+- VLANs have no effect on forwarding in either model, and the GS105PE model does not learn
+  MAC addresses.
 
 The simulation has not been compared with a real switch.
 [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) says which parts are inferred.

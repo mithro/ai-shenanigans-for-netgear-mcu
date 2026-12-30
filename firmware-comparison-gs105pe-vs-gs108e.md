@@ -9,8 +9,8 @@ the **Keil C51 toolchain**, but they run on **different switch silicon**:
 | Model | Switch Silicon | MCU | Firmware Header |
 |-------|---------------|-----|-----------------|
 | **GS105PE** | **Realtek RTL8367N/RTL8367B** | 8051 | `0x12345678` magic (20-byte header) |
-| **GS108Ev2** | **Broadcom BCM53128 + BCM5464** | 8051 | `UMHD` magic (embedded in IVT) |
-| **GS108Ev3** | **Broadcom BCM53128 + BCM5464** | 8051 | `UMHD` magic (embedded in IVT) |
+| **GS108Ev2** | **Broadcom BCM53128** | 8051 | `UMHD` magic (embedded in IVT) |
+| **GS108Ev3** | **Broadcom BCM53128** | 8051 | `UMHD` magic (embedded in IVT) |
 
 **Key finding: The GS105PE does NOT use Broadcom silicon.** Despite being in the same Netgear
 "Plus" switch product family as the GS108E, the GS105PE uses Realtek RTL8367N/B switch SoCs.
@@ -120,30 +120,30 @@ MCU core**. It integrates:
 The "B" and "N" designations likely represent different silicon revisions used across GS105PE
 hardware versions.
 
-### 2.2 GS108Ev2/v3: Broadcom BCM53128 + BCM5464
+### 2.2 GS108Ev2/v3: Broadcom BCM53128
 
 Both GS108E firmware binaries contain explicit Broadcom chip references:
 
 ```
 53128 Gigabit PHY Driver                    # Broadcom BCM53128 (main switch SoC)
-5464 Gigabit PHY Driver                     # Broadcom BCM5464 (external quad PHY)
+5464 Gigabit PHY Driver                     # driver name, not proof that the chip is fitted
 ```
 
 The BCM53128 is a Broadcom RoboSwitch-family 8-port managed gigabit switch SoC with an
-**embedded 8051 MCU core**. Broadcom lists it with 8 integrated gigabit PHYs, so the BCM5464 string
+**embedded 8051 MCU core**. Broadcom [lists it](https://www.broadcom.com/products/ethernet-connectivity/switching/roboswitch/bcm53128) with 8 integrated gigabit PHYs, so the BCM5464 string
 does not show that an external PHY is fitted: the GS108v4, built on a BCM53128, contains it too.
 
 ### 2.3 Why Different Silicon?
 
 The GS105PE (5-port with PoE pass-through) and GS108E (8-port) have different port counts and
-feature sets, making different switch SoCs economically sensible:
+feature sets, which may be why the switch chips differ:
 
 | Requirement | GS105PE | GS108E |
 |------------|---------|--------|
 | Port count | 5 GbE | 8 GbE |
 | PoE | Pass-through on port 1 | None (v2) / PoE variant (GS108PEv2) |
-| Chip solution | Single Realtek RTL8367N | BCM53128 + external BCM5464 |
-| Cost structure | Single-chip (lower BOM) | Two-chip (higher BOM, more ports) |
+| Chip solution | Single Realtek RTL8367N | BCM53128 |
+| Cost structure | Single-chip (lower BOM) | Single-chip (inferred, no board inspected) |
 
 ---
 

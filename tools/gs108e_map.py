@@ -25,12 +25,14 @@ SWITCH = re.compile(rb"\xc0\x1f\x74.\xc0\xe0\xc0\x82\xc0\x83\x75\x1f.\x75\x90(.)
 
 class Image:
     def __init__(self, data):
-        if len(data) % 0x10000 or data[0x0E:0x12] != b"UMHD":
+        if not data or len(data) % 0x10000 or data[0x0E:0x12] != b"UMHD":
             raise ValueError("not a GS108E image")
         self.blocks = [data[i : i + 0x10000] for i in range(0, len(data), 0x10000)]
         first = self.blocks[0]
         # The common area ends where the blocks stop being identical
-        end = next(a for a in range(0x100, 0x10000) if any(b[a] != first[a] for b in self.blocks[1:]))
+        end = next((a for a in range(0x100, 0x10000) if any(b[a] != first[a] for b in self.blocks[1:])), None)
+        if end is None:
+            raise ValueError("the 64 KB blocks do not differ")
         self.window = end & 0xF000
         self.switch = {m.start(): m[1][0] for m in SWITCH.finditer(first[: self.window])}
         # PUSH DPL / PUSH DPH / RET: the same kind of call without a bank change
@@ -71,8 +73,8 @@ class Image:
         for bank, ts in sorted(targets.items()):
             s = [sum(self.after_return(i, t) for t in ts) for i in range(len(self.blocks))]
             self.scores[bank] = (len(ts), s)
-        # The blocks are stored in bank order.  Banks with many targets prove it;
-        # banks with one target cannot be scored on their own.
+        # The blocks are stored in bank order.  Banks with many targets prove it.  The v3
+        # banks with one target hold the same routine, each at its own address.
         banks = {bank: i for i, bank in enumerate(b for b in self.scores if b != ROM)}
         if len(banks) != len(self.blocks):
             raise ValueError("number of banks does not match the file")
@@ -213,19 +215,27 @@ class Image:
 
 
 def show(site):
-    return f"{site[0]}:{site[1]:04x}" if site[0] == COMMON else f"{site[0]:x}:{site[1]:04x}"
+    return f"{site[0]}:{site[1]:04x}" if site[0] == COMMON else f"{site[0]:02x}:{site[1]:04x}"
+
+
+def address(text):
+    return int(text, 16)
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p = argparse.ArgumentParser(
+        description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n")[2], formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("file")
     p.add_argument("--rom", action="store_true", help="list every mask ROM entry with its callers")
     p.add_argument("--sfr", action="store_true", help="list SFRs used by reached code")
     p.add_argument("--xdata", action="store_true", help="list constant XDATA addresses at 0xff00 and up")
-    p.add_argument("--calls", type=lambda s: int(s, 16), help="list who calls this address")
+    p.add_argument("--calls", type=address, metavar="ADDR", help="list who calls this address (hex)")
     a = p.parse_args()
-    with open(a.file, "rb") as f:
-        im = Image(f.read())
+    try:
+        with open(a.file, "rb") as f:
+            im = Image(f.read())
+    except (OSError, ValueError) as e:
+        sys.exit(f"gs108e_map: {e}")
     print(f"{len(im.blocks)} blocks of 64 KB, common area 0x0000-{im.window - 1:#06x}")
     print("P1   targets  starts after a RET/jump, per block")
     for bank, (n, s) in im.scores.items():
@@ -235,7 +245,7 @@ def main():
     per_block = collections.Counter()
     for (bank, _), n in im.code.items():
         per_block[bank] += n
-    print("bytes of code reached:", {str(k): v for k, v in per_block.items()})
+    print("bytes of code reached:", {k if k == COMMON else f"{k:02x}": v for k, v in per_block.items()})
     rom = {t: s for t, s in im.calls.items() if t[0] == ROM}
     slots = {s: im.stubs[s][1] for s in im.table_slots if s in im.stubs and im.stubs[s][0] == ROM}
     print(f"jump table {TABLE:#x}-{im.table_end - 1:#x}: {len(im.table_slots)} slots, {len(slots)} go to the ROM")
