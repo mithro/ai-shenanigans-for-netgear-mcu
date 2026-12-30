@@ -15,10 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # "others" runs every test file that is not in NAMED, which must list the names used here
+        # "others" runs every test file that is not named here.  Keep the list on one line: "Run tests" reads it.
         suites: [gs105pe-settings gs108e, gs105pe-switching hwtest, others]
     env:
-      NAMED: gs105pe-settings gs108e gs105pe-switching hwtest
       SUITES: ${{ matrix.suites }}
       VERSION: 1.16.1
       SHA256: 00e113cdbd0f5354cf2f64bbe3f5a070d8958409542fca66e45ac97d982938c0
@@ -40,10 +39,11 @@ jobs:
       - name: Run tests
         run: |
           . "$RUNNER_TEMP/venv/bin/activate"
+          named=$(sed -n 's/^ *suites: \[\(.*\)\]/\1/p' .github/workflows/test.yml | tr , ' ')
           files=()
           for file in tests/*.robot; do
             name=$(basename "$file" .robot)
-            [[ " $NAMED " == *" $name "* ]] && job=$name || job=others
+            [[ " $named " == *" $name "* ]] && job=$name || job=others
             [[ " $SUITES " == *" $job "* ]] && files+=("$file")
           done
           printf '%s\n' "${files[@]}"
