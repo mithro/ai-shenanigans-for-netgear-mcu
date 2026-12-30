@@ -10,7 +10,7 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 
 | Device | Switch chip | Firmware here | State |
 |---|---|---|---|
-| GS105PE | Realtek RTL8367N/B | 10 versions + loader | answers ping, DHCP, NSDP and web in Renode |
+| GS105PE | Realtek RTL8367N/B | 10 versions + loader | network, web login, settings and firmware update work in Renode |
 | GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | layout documented; needs the mask ROM to boot |
 
 ## Steps
@@ -20,10 +20,11 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 2. **GS105PE boots its original firmware**: done for all 10 versions
    (`tests/gs105pe.robot`).
 3. **GS105PE network**: done for all 10 versions (`tests/gs105pe-network.robot`):
-   link, DHCP, ARP, ping, NSDP discovery and the web login page. Logging in and
-   the pages behind it are not tested yet.
-4. **GS105PE settings and firmware update**: save settings, reboot, check they
-   persist; run a TFTP update from one version to another.
+   link, DHCP, ARP, ping, NSDP discovery and the web login page.
+4. **GS105PE settings and firmware update**: done (`tests/gs105pe-settings.robot`):
+   login, settings kept over a reboot, factory reset from the web page and with the
+   button, and TFTP updates between versions. Tested with V1.4.0.2, V1.5.0.5 and
+   V1.6.0.17. Not tested: the loader's own web page for updates, damaged update files.
 5. **GS105PE hardware document**: registers, GPIOs, LEDs, reset button, PoE
    pass-through, flash, serial port. Mark each fact as seen in firmware, taken
    from a public source, or measured on hardware.
@@ -42,4 +43,4 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 - Nothing is flashed, changed or power cycled on a real switch without Tim's yes.
 - Behaviour that is inferred rather than documented is marked in the code and docs.
 - Tests run on every pull request, and locally with
-  `renode-test tests/*.robot` (about 3 minutes).
+  `renode-test tests/*.robot` (about 10 minutes).
