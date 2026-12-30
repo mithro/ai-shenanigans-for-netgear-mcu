@@ -60,9 +60,10 @@ code into an 8051 disassembler:
 tail -c +21 firmware/GS105PE/GS105PE_V1.6.0.17/GS105PE_V1.6.0.17.bin > gs105pe-code.bin
 ```
 
-The result is larger than the 64 KB an 8051 can address, so the code is split into
-banks and will not disassemble correctly as one continuous block. The GS108E files
-have no separate header and are also banked.
+Load it at address 0x1000, not 0, or every jump target will be wrong. Only the first
+0x2ffe bytes (about 12 KB) are continuous there. The result is larger than the 64 KB an
+8051 can address, so the rest is split into 48 KB banks that each appear at 0x4000. The
+GS108E files have no separate header and are also banked.
 
 The loader files supplied with GS105PE V1.5.0.4 do not have the 20-byte header.
 
