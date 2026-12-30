@@ -1,4 +1,4 @@
 // The bare 8051 core.  12 clocks per instruction: timers count once per instruction.
 cpu: CPU.Mcs51TestCpu @ sysbus
     PerformanceInMips: 1
-    ClockMhz: 12
+    ClockKhz: 12000

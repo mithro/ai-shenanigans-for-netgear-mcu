@@ -26,11 +26,18 @@ namespace Antmicro.Renode.Peripherals.CPU
     {
         protected Mcs51(IMachine machine, string cpuType) : base(0, cpuType, machine, Endianess.BigEndian)
         {
+            ResetCore();
         }
 
         public override void Reset()
         {
             base.Reset();
+            ResetCore();
+        }
+
+        // Also run by the constructor: Renode does not reset a new machine
+        private void ResetCore()
+        {
             Array.Clear(iram, 0, iram.Length);
             Array.Clear(sfr, 0, sfr.Length);
             pc = 0;
@@ -69,6 +76,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             // The hooks here have run already: execute the instruction they stopped at
             var resuming = stoppedAt == CodeAddress;
             stoppedAt = NoAddress;
+            endBatch = false;
             while(numberOfInstructionsToExecute-- > 0)
             {
                 if(resuming)
@@ -100,30 +108,40 @@ namespace Antmicro.Renode.Peripherals.CPU
                 TickTimers();
                 numberOfExecutedInstructions++;
                 executedInstructions++;
+                if(endBatch)
+                {
+                    break;
+                }
             }
             return ExecutionResult.Ok;
         }
 
         public void AddHook(ulong addr, CpuAddressHook hook)
         {
-            if(!hooks.TryGetValue(addr, out var set))
+            ChangeHooks(all =>
             {
-                hooks[addr] = set = new HashSet<CpuAddressHook>();
-            }
-            set.Add(hook);
+                if(!all.TryGetValue(addr, out var set))
+                {
+                    all[addr] = set = new HashSet<CpuAddressHook>();
+                }
+                set.Add(hook);
+            });
         }
 
         public void RemoveHook(ulong addr, CpuAddressHook hook)
         {
-            if(hooks.TryGetValue(addr, out var set) && set.Remove(hook) && set.Count == 0)
+            ChangeHooks(all =>
             {
-                hooks.Remove(addr);
-            }
+                if(all.TryGetValue(addr, out var set) && set.Remove(hook) && set.Count == 0)
+                {
+                    all.Remove(addr);
+                }
+            });
         }
 
         public void RemoveHooksAt(ulong addr)
         {
-            hooks.Remove(addr);
+            ChangeHooks(all => all.Remove(addr));
         }
 
         public void RemoveHooks(CpuAddressHook hook)
@@ -136,7 +154,18 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public void RemoveAllHooks()
         {
-            hooks.Clear();
+            ChangeHooks(all => all.Clear());
+        }
+
+        // The monitor changes hooks while the CPU thread reads them, so replace the whole set
+        private void ChangeHooks(Action<Dictionary<ulong, HashSet<CpuAddressHook>>> change)
+        {
+            lock(hooksLock)
+            {
+                var copy = hooks.ToDictionary(x => x.Key, x => new HashSet<CpuAddressHook>(x.Value));
+                change(copy);
+                hooks = copy;
+            }
         }
 
         public void AddHookAtInterruptBegin(Action<ulong> hook)
@@ -240,9 +269,9 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public List<GDBFeatureDescriptor> GDBFeatures => new List<GDBFeatureDescriptor>();
 
-        // CPU clock in MHz.  Timers are derived from it and from PerformanceInMips,
+        // CPU clock in kHz.  Timers are derived from it and from PerformanceInMips,
         // so that they agree with virtual time whatever the instruction rate is.
-        public uint ClockMhz { get; set; } = 125;
+        public uint ClockKhz { get; set; } = 125000;
 
         protected override bool ExecutionFinished(ExecutionResult result)
         {
@@ -268,6 +297,19 @@ namespace Antmicro.Renode.Peripherals.CPU
         protected virtual byte ReadChipSfr(byte address) => sfr[address];
 
         protected virtual void WriteChipSfr(byte address, byte value) => sfr[address] = value;
+
+        // Opcode A5, which the 8051 leaves undefined.  Chips and models may give it a meaning.
+        protected virtual void ReservedOpcode() => this.Log(LogLevel.Error, "Undefined opcode a5 at {0:x6}", CodeAddress - 1);
+
+        // Vector of a pending chip specific interrupt, or 0.  Served at low priority after the standard ones.
+        protected virtual ushort PendingChipInterrupt => 0;
+
+        // For models that stop the CPU: IsHalted alone lets the current batch of instructions run on
+        protected void HaltNow()
+        {
+            IsHalted = true;
+            endBatch = true;
+        }
 
         // Upper address byte for MOVX @Ri
         protected virtual byte MovxPage => 0;
@@ -426,7 +468,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             case 0x9: Subtract(Operand(lo)); break;
             case 0xa:
                 if(lo == 4) { Multiply(); break; }
-                if(lo == 5) { this.Log(LogLevel.Error, "Undefined opcode a5 at {0:x6}", CodeAddress - 1); break; }
+                if(lo == 5) { ReservedOpcode(); break; }
                 iram[OperandAddress(lo)] = ReadDirect(Fetch());
                 break;
             case 0xb:
@@ -710,6 +752,13 @@ namespace Antmicro.Renode.Peripherals.CPU
                     return;
                 }
             }
+            if(activePriorities == 0 && PendingChipInterrupt != 0)
+            {
+                var vector = PendingChipInterrupt;
+                PushPc();
+                pc = vector;
+                activePriorities |= 1;
+            }
         }
 
         private bool EdgeTriggered(int line) => (sfr[TCON] & (line == 0 ? 1 : 4)) != 0;
@@ -731,27 +780,27 @@ namespace Antmicro.Renode.Peripherals.CPU
             var split = (tmod & 3) == 3;
             if((tcon & 0x10) != 0 && CountsClock(tmod, 0))
             {
-                timerAccumulator0 += ClockMhz;
-                var limit = perMips * ((sfr[CKCON] & 0x08) != 0 ? 4u : 12u);
+                timerAccumulator0 += ClockKhz;
+                var limit = perMips * 1000 * ((sfr[CKCON] & 0x08) != 0 ? 4u : 12u);
                 while(timerAccumulator0 >= limit) { timerAccumulator0 -= limit; TickTimer01(TL0, TH0, tmod & 3, 0x20); }
             }
             if(split && (tcon & 0x40) != 0)
             {
-                timerAccumulatorTh0 += ClockMhz;
-                var limit = perMips * ((sfr[CKCON] & 0x08) != 0 ? 4u : 12u);
+                timerAccumulatorTh0 += ClockKhz;
+                var limit = perMips * 1000 * ((sfr[CKCON] & 0x08) != 0 ? 4u : 12u);
                 while(timerAccumulatorTh0 >= limit) { timerAccumulatorTh0 -= limit; if(++sfr[TH0] == 0) sfr[TCON] |= 0x80; }
             }
             if(((tcon & 0x40) != 0 || split) && (tmod & 0x30) != 0x30 && CountsClock(tmod >> 4, 1))
             {
-                timerAccumulator1 += ClockMhz;
-                var limit = perMips * ((sfr[CKCON] & 0x10) != 0 ? 4u : 12u);
+                timerAccumulator1 += ClockKhz;
+                var limit = perMips * 1000 * ((sfr[CKCON] & 0x10) != 0 ? 4u : 12u);
                 while(timerAccumulator1 >= limit) { timerAccumulator1 -= limit; TickTimer01(TL1, TH1, (tmod >> 4) & 3, (byte)(split ? 0 : 0x80)); }
             }
             // Timer 2 as baud rate generator (RCLK/TCLK set) raises no interrupt and is not simulated
             if((sfr[T2CON] & 0x36) == 0x04)
             {
-                timerAccumulator2 += ClockMhz;
-                var limit = perMips * ((sfr[CKCON] & 0x20) != 0 ? 4u : 12u);
+                timerAccumulator2 += ClockKhz;
+                var limit = perMips * 1000 * ((sfr[CKCON] & 0x20) != 0 ? 4u : 12u);
                 while(timerAccumulator2 >= limit)
                 {
                     timerAccumulator2 -= limit;
@@ -821,6 +870,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         private ulong executedInstructions;
         private byte activePriorities;
         private bool interruptBlocked;
+        private bool endBatch;
         private uint stoppedAt = NoAddress;
         private uint timerAccumulator0;
         private uint timerAccumulatorTh0;
@@ -829,7 +879,8 @@ namespace Antmicro.Renode.Peripherals.CPU
         private readonly bool[] externalLevel = new bool[2];
         private readonly bool[] externalEdge = new bool[2];
         private readonly byte[] iram = new byte[256];
-        private readonly Dictionary<ulong, HashSet<CpuAddressHook>> hooks = new Dictionary<ulong, HashSet<CpuAddressHook>>();
+        private readonly object hooksLock = new object();
+        private volatile Dictionary<ulong, HashSet<CpuAddressHook>> hooks = new Dictionary<ulong, HashSet<CpuAddressHook>>();
 
         private const uint NoAddress = 0xffffffff;
         private const byte SP = 0x81, DPL = 0x82, DPH = 0x83, TCON = 0x88, TMOD = 0x89;

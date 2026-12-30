@@ -10,28 +10,39 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 
 | Device | Switch chip | Firmware here | State |
 |---|---|---|---|
-| GS105PE | Realtek RTL8367N/B | 10 versions + loader | boots to idle in Renode |
-| GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | not started |
+| GS105PE | Realtek RTL8367N/B | 10 versions + loader | network, web login, settings and firmware update work in Renode |
+| GS108Ev2, GS108Ev3 | Broadcom BCM53128 | 1 version each | both boot and answer DHCP, ping and NSDP in Renode, with a stand-in for the mask ROM |
 
 ## Steps
 
 1. **8051 core for Renode**: done. Renode 1.16.1 has no 8051, so
    `renode/Mcs51.cs` adds one. It is loaded at run time; Renode is not modified.
+   `tests/mcs51.robot` checks it against a separate reference model with random programs, and
+   checks interrupts, timers and debugger hooks against the DW8051 databook.
 2. **GS105PE boots its original firmware**: done for all 10 versions
    (`tests/gs105pe.robot`).
-3. **GS105PE network**: next. Model the packet DMA (SFRs B3-B7) and link state,
-   connect it to Renode's network, then test ping, DHCP, NSDP and the web pages.
-4. **GS105PE settings and firmware update**: save settings, reboot, check they
-   persist; run a TFTP update from one version to another.
+3. **GS105PE network**: done for all 10 versions (`tests/gs105pe-network.robot`):
+   link, DHCP, ARP, ping, NSDP discovery and the web login page.
+4. **GS105PE settings and firmware update**: done (`tests/gs105pe-settings.robot`):
+   login, settings kept over a reboot, factory reset from the web page and with the
+   button, and TFTP updates between versions. V1.6.0.17 is tested for all of these,
+   V1.4.0.2 for kept settings and an update, V1.5.0.5 for login and updates. Not tested: the loader's own web page for updates, damaged update files.
 5. **GS105PE hardware document**: registers, GPIOs, LEDs, reset button, PoE
    pass-through, flash, serial port. Mark each fact as seen in firmware, taken
    from a public source, or measured on hardware.
-6. **GS108E**: map its memory banks and find out how much it depends on the
-   Broadcom mask ROM. That ROM is not in the update files. If the firmware needs
-   it, it has to be read from a real switch or replaced by a model.
-7. **Hardware comparison tests**: small 8051 programs that print results over
-   the serial port and run the same way in Renode and on a real switch.
-8. **Open firmware**: minimal firmware built with SDCC, developed in Renode.
+6. **GS108E**: both versions run with a stand-in for Broadcom's mask ROM
+   (`tests/gs108e*.robot`, `docs/gs108e-hardware.md`). Some ROM entries have an
+   unknown effect and are skipped. Next: port status over NSDP (ROM entry BA99 in
+   v2), link polling (slot 346), VLANs, the web login, and a decision on reading
+   the ROM from a real switch to check the guesses.
+7. **Hardware comparison tests**: written, waiting for hardware. Nine small 8051
+   programs in `firmware-open/hwtest/` print results over the serial port, and
+   `tools/hwtest.py` compares them with the simulation (`tests/hwtest.robot`).
+   Next: run them on a real switch and correct the model.
+8. **Open firmware**: started in `firmware-open/switch/`, built with SDCC. In Renode
+   it has a serial console, link status and register access, and answers ARP and ping
+   (`tests/open-firmware.robot`). Next: PHY set-up, LEDs, reset button, DHCP,
+   VLANs, and a safe way to load it without removing Netgear's loader.
 9. **Raspberry Pi wiring**: serial, SPI flash (with the switch held in reset),
    reset, power control, and the management bus. Preparation only for now.
 
@@ -39,5 +50,5 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 
 - Nothing is flashed, changed or power cycled on a real switch without Tim's yes.
 - Behaviour that is inferred rather than documented is marked in the code and docs.
-- GitHub Actions is not set up here. Tests run locally with
-  `renode-test tests/gs105pe.robot` (about 45 seconds).
+- Tests run on every pull request, and locally with
+  `renode-test tests/*.robot` (about 10 minutes). They need SDCC.

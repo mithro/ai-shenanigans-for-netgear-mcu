@@ -9,8 +9,8 @@ the **Keil C51 toolchain**, but they run on **different switch silicon**:
 | Model | Switch Silicon | MCU | Firmware Header |
 |-------|---------------|-----|-----------------|
 | **GS105PE** | **Realtek RTL8367N/RTL8367B** | 8051 | `0x12345678` magic (20-byte header) |
-| **GS108Ev2** | **Broadcom BCM53128 + BCM5464** | 8051 | `UMHD` magic (embedded in IVT) |
-| **GS108Ev3** | **Broadcom BCM53128 + BCM5464** | 8051 | `UMHD` magic (embedded in IVT) |
+| **GS108Ev2** | **Broadcom BCM53128** | 8051 | `UMHD` magic (embedded in IVT) |
+| **GS108Ev3** | **Broadcom BCM53128** | 8051 | `UMHD` magic (embedded in IVT) |
 
 **Key finding: The GS105PE does NOT use Broadcom silicon.** Despite being in the same Netgear
 "Plus" switch product family as the GS108E, the GS105PE uses Realtek RTL8367N/B switch SoCs.
@@ -59,12 +59,13 @@ The stack pointer differs between implementations:
 
 ### 1.3 Non-Standard SFR Writes (Chip-Specific 8051 Extensions)
 
-After the IRAM clear, each firmware writes to chip-specific Special Function Registers:
+After the IRAM clear, the GS105PE writes to chip-specific Special Function Registers. The GS108E
+writes to 0x22 and 0x23, which are ordinary internal RAM, not SFRs:
 
 **GS108Ev2/v3 (Broadcom 8051):**
 ```assembly
-MOV   0x22, #0xA0/#0xB0    ; Broadcom-specific SFR
-MOV   0x23, #0x00           ; Broadcom-specific SFR
+MOV   0x22, #0xA0/#0xB0    ; Keil's XDATA stack pointer (?C_XBP), high byte
+MOV   0x23, #0x00           ; low byte
 ```
 
 **GS105PE (Realtek 8051):**
@@ -74,8 +75,8 @@ MOV   0xBA, #0x80           ; Realtek-specific SFR
 MOV   0x96, #0x03           ; Watchdog control register
 ```
 
-The SFR addresses differ because Broadcom and Realtek implement different peripheral mappings
-on their 8051 cores.
+The GS108E selects its code bank with P1 (SFR 0x90) and has its other peripherals in XDATA at
+0xFF00 and up. See `docs/gs108e-hardware.md`.
 
 ### 1.4 8051 Opcode Frequency Distribution (First 64KB)
 
@@ -119,30 +120,30 @@ MCU core**. It integrates:
 The "B" and "N" designations likely represent different silicon revisions used across GS105PE
 hardware versions.
 
-### 2.2 GS108Ev2/v3: Broadcom BCM53128 + BCM5464
+### 2.2 GS108Ev2/v3: Broadcom BCM53128
 
 Both GS108E firmware binaries contain explicit Broadcom chip references:
 
 ```
 53128 Gigabit PHY Driver                    # Broadcom BCM53128 (main switch SoC)
-5464 Gigabit PHY Driver                     # Broadcom BCM5464 (external quad PHY)
+5464 Gigabit PHY Driver                     # driver name, not proof that the chip is fitted
 ```
 
 The BCM53128 is a Broadcom RoboSwitch-family 8-port managed gigabit switch SoC with an
-**embedded 8051 MCU core**. The BCM5464 provides external PHY transceivers for 4 of the 8 ports
-(the BCM53128 has 4 integrated PHYs + 4 SGMII interfaces).
+**embedded 8051 MCU core**. Broadcom [lists it](https://www.broadcom.com/products/ethernet-connectivity/switching/roboswitch/bcm53128) with 8 integrated gigabit PHYs, so the BCM5464 string
+does not show that an external PHY is fitted: the GS108v4, built on a BCM53128, contains it too.
 
 ### 2.3 Why Different Silicon?
 
 The GS105PE (5-port with PoE pass-through) and GS108E (8-port) have different port counts and
-feature sets, making different switch SoCs economically sensible:
+feature sets, which may be why the switch chips differ:
 
 | Requirement | GS105PE | GS108E |
 |------------|---------|--------|
 | Port count | 5 GbE | 8 GbE |
 | PoE | Pass-through on port 1 | None (v2) / PoE variant (GS108PEv2) |
-| Chip solution | Single Realtek RTL8367N | BCM53128 + external BCM5464 |
-| Cost structure | Single-chip (lower BOM) | Two-chip (higher BOM, more ports) |
+| Chip solution | Single Realtek RTL8367N | BCM53128 |
+| Cost structure | Single-chip (lower BOM) | Single-chip (inferred, no board inspected) |
 
 ---
 
@@ -174,16 +175,19 @@ Offset  Size  Field               GS108Ev2            GS108Ev3
 ------  ----  -----               --------            --------
 0x00    3     LJMP (reset)        02 3D 54            02 00 5E
 0x03    3     LJMP (INT0)         02 3C 90            02 4C D2
-0x06    3     AJMP                01 00 5E            01 00 5E
+0x06    3     Unknown             01 00 5E            01 00 5E
 0x0E    4     Magic               "UMHD"              "UMHD"
-0x12    16    Hex metadata        "0004000000008068"  "000B000000009C6B"
-0x28    10    Model name          "GS108Ev2\0\0"      "GS108Ev3\0\0"
-0x42    3     Version (BCD)       01 00 0C            02 06 18
+0x12    8     File length (hex)   "00040000"          "000B0000"
+0x1A    8     Checksum? (hex)     "00008068"          "00009C6B"
+0x22    10    Model name          "GS108Ev2\0\0"      "GS108Ev3\0\0"
+0x42    3     Version (binary)    01 00 0C            02 06 18
 ```
 
 - The UMHD header is **embedded within the 8051 IVT** (between interrupt vectors)
 - The firmware is a direct memory image (no wrapper)
-- 64KB code banking: v2 uses 4 banks (256 KB), v3 uses 11 banks (704 KB)
+- 64KB code banking: v2 uses 4 banks (256 KB), v3 uses 11 banks (704 KB). Each bank repeats a
+  common area of 16 KB (v2) or 20 KB (v3)
+- The files are not complete: both call a mask ROM inside the BCM53128 that they do not contain
 
 ### 3.3 Code Organization
 
@@ -275,7 +279,7 @@ All three firmwares support:
 /cable_test.cgi                             # Cable diagnostics
 /firmware_update.cgi                        # Firmware upgrade
 /factory_default.cgi                        # Factory reset
-/register_debug.cgi                         # Direct register R/W (removed in V1.6.0.17)
+/register_debug.cgi                         # Direct register R/W (removed in V1.6.0.4)
 /produce_burn.cgi                           # Manufacturing/provisioning
 ```
 
@@ -300,14 +304,14 @@ NtgrSmartSwitchRock
 
 ### 5.3 Register Debug Interface
 
-GS105PE V1.4.0.2 through V1.6.0.10 include `/register_debug.cgi`, a hidden page allowing
+GS105PE V1.4.0.2 through V1.6.0.3 include `/register_debug.cgi`, a hidden page allowing
 direct read/write access to switch registers:
 ```html
 Register Address: 0x1b0c
 Bit Mask: 0x30
 Value: 3
 ```
-This was removed in V1.6.0.17.
+This was removed in V1.6.0.4.
 
 ### 5.4 Backdoor Key Mechanism
 
@@ -340,7 +344,7 @@ switch via memory-mapped registers. Netgear's software team uses a shared codeba
 Switch Abstraction Layer (SAL) to support both Realtek and Broadcom chips.
 
 However, the GS105PE is **not Broadcom-based**. It uses Realtek RTL8367N/B silicon. Any reverse
-engineering work targeting Broadcom BCM53128 register maps (e.g., florolf's work on the GS108Ev2)
+engineering work targeting Broadcom BCM53128 register maps (e.g., florolf's work on the GS108v4)
 will **not directly apply** to the GS105PE's register interface. The 8051 application code and
 protocols (NSDP, web UI, DHCP, etc.) are portable across both platforms via the SAL, but the
 low-level hardware interaction differs.

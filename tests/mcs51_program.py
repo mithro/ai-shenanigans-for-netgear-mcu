@@ -87,3 +87,57 @@ def result_length():
 
 if __name__ == "__main__":
     write_flash(sys.argv[1])
+
+
+# Serial receive loops: wait for RI, then store SBUF in XDATA
+SERIAL = {
+    # JNB RI,$ ; CLR RI ; MOV A,SBUF ; MOVX @DPTR,A ; INC DPTR ; SJMP
+    "clear first": [0x30, 0x98, 0xFD, 0xC2, 0x98, 0xE5, 0x99, 0xF0, 0xA3, 0x80, 0xF5],
+    # As above, but reads SBUF before and after clearing RI, and stores both
+    "read twice": [0x30, 0x98, 0xFD, 0xE5, 0x99, 0xF0, 0xA3, 0xC2, 0x98, 0xE5, 0x99, 0xF0, 0xA3, 0x80, 0xF1],
+}
+
+
+def write_serial_flash(path, order):
+    # MOV SCON,#50 (mode 1, REN) ; MOV DPTR,#0
+    code = [0x75, 0x98, 0x50, 0x90, 0x00, 0x00] + SERIAL[order]
+    with open(path, "wb") as f:
+        f.write(bytes([0x00, 0x40] + code).ljust(0x4000, b"\xff") + b"\x5a")
+
+
+def write_bad_frame_flash(path):
+    """Put a frame whose IP header length is too long for it in the RTL8367N's transmit ring at 9800."""
+    frame = bytes.fromhex("ffffffffffff020000123456" "8899040000000001"      # Realtek's tag: send to port 1
+                          "08004f00002e0001000040060000c0a80101c0a80102") + bytes(26)
+    code = [0x90, 0x00, 0x00]
+    for value in bytes([0, 0, 0, 0, 0, 0, 0, len(frame)]) + frame:
+        code += [0x74, value, 0xF0, 0xA3]
+    for sfr, value in ((0xB3, 0x00), (0xB4, 0x00), (0xB5, 0x00), (0xB6, 0x98), (0xB7, 10)):
+        code += [0x75, sfr, value]
+    with open(path, "wb") as f:
+        f.write(bytes([0x00, 0x40] + code + [0x80, 0xFE]).ljust(0x4000, b"\xff"))
+
+
+def _mov(*pairs):
+    """MOV direct,#data for each (SFR, value)."""
+    return [x for sfr, value in pairs for x in (0x75, sfr, value)]
+
+
+# Write enable, then program 11 22 33 44 at flash 0x1000fe, across a 256-byte page end
+PAGE_PROGRAM = _mov((0x9E, 0x18), (0xB2, 0x06), (0x80, 0x04),
+                    (0xA9, 0xFE), (0xAA, 0x00), (0xAB, 0x10),
+                    (0xAC, 0x11), (0xAD, 0x22), (0xAE, 0x33), (0xAF, 0x44),
+                    (0x9E, 0x0C), (0xB2, 0x02), (0x80, 0x04))
+# Write 1 to switch register 0x1322
+CHIP_RESET = _mov((0xA2, 0x13), (0xA3, 0x22), (0xA4, 0x00), (0xA5, 0x01), (0xA0, 0x03))
+FLASH_PROGRAMS = {
+    # Ends with PSBANK 22, which shows flash 0x100000 at 0x4000, and SJMP $
+    "page end": PAGE_PROGRAM + _mov((0x96, 0x16)) + [0x80, 0xFE],
+    # The flash must stay as it was: nothing after the reset request may run
+    "after reset request": CHIP_RESET + PAGE_PROGRAM + [0x80, 0xFE],
+}
+
+
+def write_flash_program(path, name):
+    with open(path, "wb") as f:
+        f.write(bytes([0x00, 0x40] + FLASH_PROGRAMS[name]).ljust(0x200000, b"\xff"))
