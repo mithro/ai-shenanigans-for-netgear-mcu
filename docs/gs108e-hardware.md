@@ -17,19 +17,19 @@ BCM53128, and neither gets through the first function called by `main` without i
 
 | Evidence | Source |
 |---|---|
-| Keil's bank switch has one entry that sets the bank register to 0xFF. No 64 KB block in the files matches that bank: 127 of its target addresses lie above the v3 common area, and at most 6 of them follow a RET or jump in any one block. For the real banks 87-100% do. | F |
+| Keil's bank switch has one entry that sets the bank register to 0xFF. No 64 KB block in the files matches that bank: 127 of its target addresses lie above the v3 common area, and at most 6 of them follow a RET or jump in any one block. For the real banks with more than one target 87-100% do. | F |
 | v2 has 135 entry points in that bank, v3 has 129, and all 129 are also in v2. The files were released ten years apart. | F |
 | The first 0x320 bytes of a GS108v4 flash dump, printed in florolf's article, show the same table at the same place. It covers 59 of these entries. 58 match v2 and 56 match v3; the others are slots where one firmware points to its own routine instead. | F, P |
 | florolf reports that the GS108v4 firmware calls a ROM extensively, and dumped it from a real chip. The article does not publish the contents. | P |
-| Run in Renode with a throwaway model (not in this repository) that has no ROM, both images fetch from ROM address 0xF5B5: v2 after 8,087 instructions, v3 after 12,214. The call is at 0x25A4 in v2, inside the first function `main` calls. | F |
+| Run in Renode with a throwaway model (not in this repository) that has no ROM, both images fetch from ROM address 0xF5B5: v2 after 8,087 instructions, v3 after 12,214. The call is at 0x25A4 in v2, inside the first function `main` calls. | Own test, cannot be repeated from this repository |
 
 How far each part depends on it:
 
 | Verdict | What |
 |---|---|
-| Needs the ROM | Clock detection, serial port setup, every switch register access, sending packets, the INT0 and interrupt 11 handlers, the main loop. Following the code from its known starting points finds 526 call sites for 61 entries in v2, and 432 for 52 in v3. |
+| Needs the ROM | Clock detection, serial port setup, every switch register access, sending packets, the INT0 and interrupt 11 handlers, the main loop. Starting from the vectors, every jump table slot and every cross-bank stub, the code has 526 call sites for 61 entries in v2, and 432 for 52 in v3. |
 | Stays in the image | Startup and variable initialisation, the Keil library, the timer 0 interrupt, printing a character, the SPI flash commands, the checksum engine. |
-| Not determined | Calls through function pointers, which the tool does not follow, so the counts are minimums. Whether the ROM's other entries (74 in v2, 77 in v3) are used only by the ROM itself. Whether anything reads ROM as data: no such read was found. |
+| Not determined | Calls through function pointers, which the tool does not follow, so there may be more calls. Some stubs may be unused, so there may also be fewer. Whether the ROM's other entries (74 in v2, 77 in v3) are used only by the ROM itself. Whether anything reads ROM as data: no such read was found. |
 
 ## ROM jump table
 
@@ -76,7 +76,8 @@ the bank switch code at 0x13xx (I). In v3 this means that ROM code at
 This was checked by counting how many call targets land straight after a RET or
 jump: for example 40 of 43 for v2 bank 1, with 0 in every other block, and 99 of
 100 for v3 bank B. v3 banks 8, 9 and A hold web pages and have one routine each,
-so they were placed by order.
+which is nearly the same code in all three. Its addresses (F981, E6CD, FF5A) hold that
+routine only in blocks 5, 6 and 7, which settles their order.
 
 Calls between banks go through Keil's standard `L51_BANK` code. The stub loads
 DPTR with the target and jumps to a switch entry. That pushes the caller's bank
@@ -133,8 +134,8 @@ The header occupies the gaps between interrupt vectors, 0x06-0x5A.
 | 0x42 | 01 00 0C | 02 06 18 | Version, one binary byte per part: 1.0.12, 2.6.24 | F |
 | 0x5B | LJMP 3C6B | LJMP 4CAD | Vector for interrupt 11 | F |
 
-The other blocks carry an unfilled copy: no length or checksum, and the model
-`GS108PEv2` or `GS108PEv3`.
+The other blocks carry an unfilled copy: no length, `0000` as the
+checksum, version 2.0.0 and the model `GS108PEv2` or `GS108PEv3`.
 
 **The checksum formula was not found.** 8-bit and 16-bit sums, one's complement
 sums and seven common CRC-16 polynomials were tried over many ranges, with the
@@ -165,13 +166,14 @@ no code to set its speed, and never writes timer 1 or 2; the ROM must do that.
 | FF04 | SPI data | F |
 | FF12 | Interrupt status: the INT0 handler writes 1, the interrupt 11 handler tests and writes bit 2 | F |
 | FF34-FF3F, FF60-FF6B | Memory layout and flash copy, see above | F, I |
-| FF80 | Start (C0) and busy (bit 7) of a block engine | F |
+| FF80 | Block engine: start (C0 checksum, A0 copy, 80 fill; the last two only in v3) and busy (bit 7) | F |
 | FF82, FF88, FF8C, FF8E | Block engine: source address, length, initial sum, 16-bit result. Used for checksums | F, I |
 | FF85 | Block engine: destination. v3 uses it for memcpy and memset | F, I |
+| FF87 | Block engine: fill value for memset (v3) | F |
 
 SPI flash commands used: 02, 03, 05, 06 and 20, all standard. Most XDATA variables
 are at about 0x7800-0x86FF in v2 and 0x8800-0xACFF in v3, with some below 0x4000;
-the RAM size is not known.
+the firmware does not show how large the RAM is.
 
 ## Switch registers and packets
 
