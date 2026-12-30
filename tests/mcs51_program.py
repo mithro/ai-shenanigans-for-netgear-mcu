@@ -87,3 +87,19 @@ def result_length():
 
 if __name__ == "__main__":
     write_flash(sys.argv[1])
+
+
+# Serial receive loops: wait for RI, then store SBUF in XDATA
+SERIAL = {
+    # JNB RI,$ ; CLR RI ; MOV A,SBUF ; MOVX @DPTR,A ; INC DPTR ; SJMP
+    "clear first": [0x30, 0x98, 0xFD, 0xC2, 0x98, 0xE5, 0x99, 0xF0, 0xA3, 0x80, 0xF5],
+    # As above, but reads SBUF before and after clearing RI, and stores both
+    "read twice": [0x30, 0x98, 0xFD, 0xE5, 0x99, 0xF0, 0xA3, 0xC2, 0x98, 0xE5, 0x99, 0xF0, 0xA3, 0x80, 0xF1],
+}
+
+
+def write_serial_flash(path, order):
+    # MOV SCON,#50 (mode 1, REN) ; MOV DPTR,#0
+    code = [0x75, 0x98, 0x50, 0x90, 0x00, 0x00] + SERIAL[order]
+    with open(path, "wb") as f:
+        f.write(bytes([0x00, 0x40] + code).ljust(0x4000, b"\xff") + b"\x5a")

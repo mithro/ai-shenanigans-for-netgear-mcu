@@ -3,7 +3,6 @@ Bunch of collected information about what is found in cheap netgear smart switch
 
 - [PLAN.md](PLAN.md): what is being built and what is done
 - [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md): GS105PE memory map, flash layout and registers
-- [docs/gs108e-hardware.md](docs/gs108e-hardware.md): GS108Ev2/v3 memory banks, registers and mask ROM dependency
 
 ## Run the GS105PE firmware in Renode
 

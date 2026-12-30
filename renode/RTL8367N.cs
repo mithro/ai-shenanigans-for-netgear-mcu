@@ -6,15 +6,19 @@
 // public notes on the related RTL837x (github.com/logicog/RTLPlayground).
 //
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 using Antmicro.Renode.Core;
+using Antmicro.Renode.Exceptions;
 using Antmicro.Renode.Logging;
 using Antmicro.Renode.Peripherals.Bus;
 using Antmicro.Renode.Peripherals.Memory;
 using Antmicro.Renode.Peripherals.UART;
+using Antmicro.Renode.Time;
 
 namespace Antmicro.Renode.Peripherals.CPU
 {
@@ -28,11 +32,20 @@ namespace Antmicro.Renode.Peripherals.CPU
             this.switchCore = switchCore;
             this.uart = uart;
             uart.StatusChanged = value => SerialPending = value;
+            switchCore.Nic.InterruptChanged = value => OnGPIO(1, value);
+            switchCore.ClockChanged = khz => ClockKhz = khz;
+            ResetChip();
         }
 
         public override void Reset()
         {
             base.Reset();
+            ResetChip();
+        }
+
+        private void ResetChip()
+        {
+            ClockKhz = RTL8367N_DefaultClockKhz;
             code = null;
             sfr[PSBANK] = 1;
             sfr[MAP_FLASH] = 1;
@@ -40,6 +53,10 @@ namespace Antmicro.Renode.Peripherals.CPU
             bankStack.Clear();
             reportedSfrs.Clear();
         }
+
+        // Inferred: the firmware restores the factory settings while GPIO 1 reads low, and
+        // public notes on the GS105Ev2 name the same pin as its reset button
+        public bool ResetButton { get; set; }
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         protected override byte FetchCode(ushort address)
@@ -49,8 +66,8 @@ namespace Antmicro.Renode.Peripherals.CPU
                 code = flash.ReadBytes(0, (int)flash.Size);
             }
             // Shared window: skips the 2-byte prefetch size at the start of the flash
-            var offset = address < 0x4000 ? address + 2 : address + ((sfr[PSBANK] & 0x3f) - 1) * 0xc000;
-            return offset >= 0 && offset < code.Length ? code[offset] : (byte)0xff;
+            var offset = address < 0x4000 ? address + 2 : address + ((int)Bank - 1) * 0xc000;
+            return offset < code.Length ? code[offset] : (byte)0xff;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -59,7 +76,10 @@ namespace Antmicro.Renode.Peripherals.CPU
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         protected override void WriteXdata(ushort address, byte value) => xdata[address] = value;
 
-        protected override uint CodeBank(ushort address) => address < 0x4000 ? 0u : sfr[PSBANK] & 0x3fu;
+        protected override uint CodeBank(ushort address) => address < 0x4000 ? 0u : Bank;
+
+        // 0 selects bank 1 (RTLPlayground)
+        private uint Bank => Math.Max(sfr[PSBANK] & 0x3fu, 1u);
 
         protected override byte MovxPage => sfr[MPAGE];
 
@@ -70,7 +90,9 @@ namespace Antmicro.Renode.Peripherals.CPU
             case SCON: return uart.Control;
             case SBUF: return uart.Data;
             case FLASH_EXEC: return (byte)(sfr[address] & ~0x05);    // never busy
-            case REG_STATUS: return 0;                               // done at once
+            case REG_STATUS: case NIC_GO: return 0;                  // done at once
+            case GPIO_IN:   // outputs read back what was written, inputs are pulled up
+                return (byte)((sfr[address] & sfr[GPIO_DIR]) | ((ResetButton ? 0xfd : 0xff) & ~sfr[GPIO_DIR]));
             case BANK_RET:
                 if(bankStack.Count == 0)
                 {
@@ -78,7 +100,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                     return sfr[PSBANK];
                 }
                 return bankStack.Pop();
-            case PSBANK: case MPAGE:
+            case PSBANK: case MPAGE: case GPIO_DIR:
             case FLASH_CMD_R: case FLASH_CMD: case FLASH_TCONF:
             case 0xa2: case 0xa3: case 0xa4: case 0xa5: case 0xa6: case 0xa7:
             case 0xa9: case 0xaa: case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf:
@@ -105,14 +127,18 @@ namespace Antmicro.Renode.Peripherals.CPU
             case REG_GO:
                 ExecuteRegisterAccess(value);
                 break;
+            case NIC_GO:    // B3-B6: XDATA and buffer address, low byte first; B7: length in 8-byte words
+                switchCore.Nic.Transfer(xdata, (ushort)((sfr[0xb4] << 8) | sfr[0xb3]), (ushort)((sfr[0xb6] << 8) | sfr[0xb5]), value);
+                break;
             case BANK_RET:
                 bankStack.Push(value);
                 break;
-            case PSBANK: case MPAGE: case MAP_FLASH:
+            case PSBANK: case MPAGE: case MAP_FLASH: case GPIO_DIR: case GPIO_IN:
             case FLASH_CMD_R: case FLASH_CMD: case FLASH_TCONF:
             case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0xbc:   // flash timing and read mode
             case 0xa2: case 0xa3: case 0xa4: case 0xa5: case 0xa6: case 0xa7:
             case 0xa9: case 0xaa: case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf:
+            case 0xb3: case 0xb4: case 0xb5: case 0xb6:
                 break;
             default:
                 Report(address, "write", value);
@@ -166,10 +192,10 @@ namespace Antmicro.Renode.Peripherals.CPU
             case 0x04:
                 writeEnabled = false;
                 break;
-            case 0x9f:  // Winbond W25Q80
+            case 0x9f:  // Winbond W25Q16
                 sfr[0xac] = 0xef;
                 sfr[0xad] = 0x40;
-                sfr[0xae] = 0x14;
+                sfr[0xae] = 0x15;
                 break;
             case 0x03:
             case 0x0b:
@@ -177,7 +203,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             case 0xbb:
                 for(var i = 0; i < count && i < 4; i++)
                 {
-                    sfr[0xac + i] = address + i < flash.Size ? flash.ReadByte(address + i) : (byte)0xff;
+                    sfr[0xac + i] = ReadFlash(address + i);
                 }
                 break;
             case 0x02:
@@ -185,7 +211,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 {
                     for(var i = 0; i < count && i < 4; i++)
                     {
-                        Program(address + i, (byte)(flash.ReadByte(address + i) & sfr[0xac + i]));
+                        Program(address + i, (byte)(ReadFlash(address + i) & sfr[0xac + i]));
                     }
                 }
                 break;
@@ -228,10 +254,21 @@ namespace Antmicro.Renode.Peripherals.CPU
             }
         }
 
+        private byte ReadFlash(int address)
+        {
+            if(address >= flash.Size)
+            {
+                this.Log(LogLevel.Warning, "Flash read past the end at {0:x6}", address);
+                return 0xff;
+            }
+            return flash.ReadByte(address);
+        }
+
         private void Program(int address, byte value)
         {
             if(address >= flash.Size)
             {
+                this.Log(LogLevel.Warning, "Flash write past the end at {0:x6} is lost", address);
                 return;
             }
             flash.WriteByte(address, value);
@@ -254,6 +291,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         // anywhere, which only works if BB is a stack.
         private readonly Stack<byte> bankStack = new Stack<byte>();
         private byte[] code;
+        private const uint RTL8367N_DefaultClockKhz = 62500;
         private bool writeEnabled;
         private readonly MappedMemory flash;
         private readonly byte[] xdata;
@@ -261,8 +299,8 @@ namespace Antmicro.Renode.Peripherals.CPU
         private readonly UART.RTL8367N_UART uart;
         private readonly HashSet<int> reportedSfrs = new HashSet<int>();
 
-        private const byte FLASH_EXEC = 0x80, MPAGE = 0x92, PSBANK = 0x96, MAP_FLASH = 0x97, SCON = 0x98, SBUF = 0x99;
-        private const byte FLASH_TCONF = 0x9e, REG_GO = 0xa0, REG_STATUS = 0xa1, FLASH_CMD_R = 0xb1, FLASH_CMD = 0xb2, BANK_RET = 0xbb;
+        private const byte FLASH_EXEC = 0x80, MPAGE = 0x92, GPIO_DIR = 0x93, GPIO_IN = 0x95, PSBANK = 0x96, MAP_FLASH = 0x97, SCON = 0x98, SBUF = 0x99;
+        private const byte FLASH_TCONF = 0x9e, REG_GO = 0xa0, REG_STATUS = 0xa1, NIC_GO = 0xb7, FLASH_CMD_R = 0xb1, FLASH_CMD = 0xb2, BANK_RET = 0xbb;
     }
 }
 
@@ -273,12 +311,15 @@ namespace Antmicro.Renode.Peripherals.UART
     {
         public RTL8367N_UART(IMachine machine) : base(machine)
         {
+            this.machine = machine;
         }
 
         public override void Reset()
         {
             base.Reset();
             control = 0;
+            deliveryScheduled = 0;
+            incoming.Clear();
             Update();
         }
 
@@ -294,25 +335,14 @@ namespace Antmicro.Renode.Peripherals.UART
             set
             {
                 control = value;
-                // Software cleared RI: offer the next byte
-                if((control & RI) == 0 && Count > 0)
-                {
-                    control |= RI;
-                }
+                ScheduleDelivery();
                 Update();
             }
         }
 
         public byte Data
         {
-            get
-            {
-                if(TryGetCharacter(out var c))
-                {
-                    last = c;
-                }
-                return last;
-            }
+            get => last;     // a holding register: reading it has no side effects
             set
             {
                 TransmitCharacter(value);
@@ -331,8 +361,43 @@ namespace Antmicro.Renode.Peripherals.UART
 
         public Action<bool> StatusChanged { get; set; }
 
+        // Does not use UARTBase's queue.  Its lock would be held while an action is scheduled,
+        // and taken again by the action, in the opposite order to the clock's own lock.
+        public override void WriteChar(byte value)
+        {
+            if((control & REN) == 0)
+            {
+                this.Log(LogLevel.Debug, "Receiver is off, dropped {0:x2}", value);
+                return;
+            }
+            incoming.Enqueue(value);
+            ScheduleDelivery();
+        }
+
         protected override void CharWritten()
         {
+        }
+
+        // Bytes arrive one character time apart, and wait here until software has cleared RI.
+        // Scheduled actions run while the CPU is paused, so they cannot race with its accesses.
+        private void ScheduleDelivery()
+        {
+            Interlocked.MemoryBarrier();
+            if(incoming.IsEmpty || (control & RI) != 0 || Interlocked.Exchange(ref deliveryScheduled, 1) != 0)
+            {
+                return;
+            }
+            machine.ScheduleAction(TimeInterval.FromMicroseconds(10 * 1000000 / BaudRate), _ => Deliver());
+        }
+
+        private void Deliver()
+        {
+            Interlocked.Exchange(ref deliveryScheduled, 0);
+            if((control & RI) != 0 || !incoming.TryDequeue(out var c))
+            {
+                return;
+            }
+            last = c;
             control |= RI;
             Update();
         }
@@ -343,10 +408,13 @@ namespace Antmicro.Renode.Peripherals.UART
 
         private void Update() => StatusChanged?.Invoke((control & (RI | TI)) != 0);
 
-        private byte control;
+        private volatile byte control;
         private byte last;
+        private int deliveryScheduled;
+        private readonly ConcurrentQueue<byte> incoming = new ConcurrentQueue<byte>();
+        private readonly IMachine machine;
 
-        private const byte RI = 1, TI = 2;
+        private const byte RI = 1, TI = 2, REN = 0x10;
     }
 }
 
@@ -357,9 +425,19 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
     {
         public void Reset() => Array.Clear(Data, 0, Data.Length);
 
-        public byte ReadByte(long offset) => Data[offset];
+        public byte ReadByte(long offset) => Data[Check(offset)];
 
-        public void WriteByte(long offset, byte value) => Data[offset] = value;
+        public void WriteByte(long offset, byte value) => Data[Check(offset)] = value;
+
+        // The bus checks the range, but the monitor can call these directly
+        private long Check(long offset)
+        {
+            if(offset < 0 || offset >= Data.Length)
+            {
+                throw new RecoverableException($"XDATA address {offset:x} is out of range");
+            }
+            return offset;
+        }
 
         public long Size => Data.Length;
 
@@ -370,8 +448,17 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
     // On the system bus, register N is the 16-bit word at offset 2 * N.
     public class RTL8367N_Switch : IWordPeripheral, IKnownSize
     {
-        public RTL8367N_Switch()
+        public RTL8367N_Switch(Network.RTL8367N_Port port1, Network.RTL8367N_Port port2, Network.RTL8367N_Port port3,
+            Network.RTL8367N_Port port4, Network.RTL8367N_Port port5)
         {
+            ports = new [] { port1, port2, port3, port4, port5 };
+            acl = new RTL8367N_Acl(registers, tables);
+            Nic = new RTL8367N_Nic { Transmitted = SendFromCpu };
+            for(var i = 0; i < ports.Length; i++)
+            {
+                var port = i;
+                ports[port].Received = frame => ReceiveFromPort(port, frame);
+            }
             Reset();
         }
 
@@ -381,10 +468,13 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Array.Clear(phy, 0, phy.Length);
             seen.Clear();
             tables.Clear();
+            l2Entries.Clear();
+            Nic.Reset();
+            registers[ClockSelect] = 0x40;  // inferred: 62.5 MHz, as after the loader has run
             for(var p = 0; p < PhyCount; p++)
             {
                 phy[p, 0] = 0x1140;
-                phy[p, 1] = 0x7949;     // no link
+                phy[p, 1] = 0x7949;     // link bits are added on reading
                 phy[p, 2] = 0x001c;     // Realtek
                 phy[p, 3] = 0xc980;
                 phy[p, 4] = 0x01e1;
@@ -401,7 +491,15 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             else if(IsPhyRegister(address))
             {
-                value = phy[(address >> 5) & 0x1f, address & 0x1f];
+                value = ReadPhy((address >> 5) & 0x1f, address & 0x1f);
+            }
+            else if(address >= PortStatus && address < PortStatus + PhyCount)
+            {
+                value = LinkUp(address - PortStatus) ? PortUp1000Full : (ushort)0;
+            }
+            else if(RTL8367N_Nic.Contains(address))
+            {
+                value = Nic.Read(address);
             }
             if(seen.Add(address))
             {
@@ -419,9 +517,37 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 AccessPhy((value & 2) != 0);
             }
+            else if(RTL8367N_Nic.Contains(address))
+            {
+                Nic.Write(address, value);
+            }
+            else if(address == ClockSelect)
+            {
+                // The firmware reads this field back to compute its timer reload values
+                var khz = ((value >> 4) & 7) switch { 0 => 200000u, 1 => 125000u, 2 => 100000u, 4 => 62500u, _ => 20800u };
+                ClockChanged?.Invoke(khz);
+            }
+            else if(address == ChipReset)
+            {
+                if((value & 1) != 0)
+                {
+                    this.Log(LogLevel.Warning, "Chip reset requested at {0:x6}, not modelled", pc);
+                }
+                if((value & 0x20) != 0)
+                {
+                    Nic.Reset();
+                }
+            }
             else if(address == TableControl)
             {
-                AccessTable(value & 7, (value & 8) != 0);
+                if((value & 7) == L2Table)
+                {
+                    AccessL2(value >> 4, (value & 8) != 0);
+                }
+                else
+                {
+                    AccessTable(value & 7, (value & 8) != 0);
+                }
             }
             else if(IsPhyRegister(address))
             {
@@ -430,15 +556,188 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         }
 
         // For tests and scripts
-        public void SetRegister(int address, int value) => registers[address] = (ushort)value;
+        public void SetRegister(int address, int value) => WriteWord(2L * address, (ushort)value);
 
-        public int GetRegister(int address) => registers[address];
+        public int GetRegister(int address) => ReadWord(2L * address);
 
-        public ushort ReadWord(long offset) => registers[offset / 2];
+        public ushort ReadWord(long offset)
+        {
+            var address = CheckRegister(offset);
+            return IsPhyRegister(address) ? ReadPhy((address >> 5) & 0x1f, address & 0x1f) : registers[address];
+        }
 
-        public void WriteWord(long offset, ushort value) => registers[offset / 2] = value;
+        public void WriteWord(long offset, ushort value)
+        {
+            var address = CheckRegister(offset);
+            if(IsPhyRegister(address))
+            {
+                phy[(address >> 5) & 0x1f, address & 0x1f] = value;
+            }
+            registers[address] = value;
+        }
+
+        private static ushort CheckRegister(long offset)
+        {
+            if(offset < 0 || offset >= 0x20000)
+            {
+                throw new RecoverableException($"Switch register {offset / 2:x} is out of range");
+            }
+            return (ushort)(offset / 2);
+        }
+
+        // Called with the 8051 clock in kHz when the firmware selects it
+        public Action<uint> ClockChanged { get; set; }
+
+        public RTL8367N_Nic Nic { get; }
 
         public long Size => 0x20000;
+
+        private bool LinkUp(int port) => ports[port].LinkUp;
+
+        private ushort ReadPhy(int p, int r)
+        {
+            if(LinkUp(p))
+            {
+                switch(r)
+                {
+                case 1: return (ushort)(phy[p, r] | 0x24);  // link up, negotiation complete
+                case 5: return 0x41e1;                      // partner: 10/100, acknowledged
+                case 10: return 0x3800;                     // partner: 1000 full duplex
+                }
+            }
+            return phy[p, r];
+        }
+
+        // VLANs, spanning tree state, mirroring and address learning are not modelled
+        private void ReceiveFromPort(int port, byte[] frame)
+        {
+            var action = acl.Match(port, frame, out var aclMask);
+            this.Log(LogLevel.Noisy, "Port {0} received {1} bytes, ACL {2} {3:x2}", port + 1, frame.Length, action, aclMask);
+            if(action == RTL8367N_Acl.Forward.Trap)
+            {
+                SendToCpu(port, frame, true);
+                return;
+            }
+            var mask = aclMask;
+            if(action != RTL8367N_Acl.Forward.Redirect)
+            {
+                mask |= Lookup(frame) & registers[PortIsolation + port];
+            }
+            mask &= ~(1 << port);
+            SendToPorts(mask, frame);
+            if((mask & (1 << CpuPort)) != 0)
+            {
+                SendToCpu(port, frame, false);
+            }
+        }
+
+        private void SendToPorts(int mask, byte[] frame)
+        {
+            for(var i = 0; i < ports.Length; i++)
+            {
+                if((mask & (1 << i)) != 0)
+                {
+                    ports[i].Send(frame);
+                }
+            }
+        }
+
+        // The insert mode decides which frames get the 8-byte tag of tag_rtl8_4.c: 0 = all, 1 = trapped only
+        private void SendToCpu(int port, byte[] frame, bool trapped)
+        {
+            var control = registers[CpuControl];
+            var insertMode = (control >> 1) & 3;
+            if((control & 1) != 0 && (insertMode == 0 || (insertMode == 1 && trapped)))
+            {
+                var tag = new byte[] { 0x88, 0x99, 0x04, (byte)(trapped ? 80 : 0), 0, 0, 0, (byte)port };
+                frame = frame.Take(12).Concat(tag).Concat(frame.Skip(12)).ToArray();
+            }
+            Nic.Receive(frame);
+        }
+
+        private void SendFromCpu(byte[] frame)
+        {
+            var mask = 0;
+            if(frame.Length >= 20 && frame[12] == 0x88 && frame[13] == 0x99 && frame[14] == 0x04)
+            {
+                mask = (frame[18] << 8) | frame[19];
+                frame = frame.Take(12).Concat(frame.Skip(20)).ToArray();
+                if((mask & 0x8000) != 0)    // the mask only limits the normal lookup
+                {
+                    mask &= Lookup(frame);
+                }
+            }
+            else
+            {
+                mask = Lookup(frame);
+            }
+            this.Log(LogLevel.Noisy, "8051 sent {0} bytes to ports {1:x2}", frame.Length, mask);
+            SendToPorts(mask, frame);
+        }
+
+        // Ports a frame goes to, from the L2 table or else the flooding masks
+        private int Lookup(byte[] frame)
+        {
+            var multicast = (frame[0] & 1) != 0;
+            var entry = l2Entries.Values.FirstOrDefault(x => IsAddress(x, frame));
+            if(entry != null)
+            {
+                return multicast ? entry[4] & 0xff : 1 << ((entry[4] >> 8) & 7);
+            }
+            if(!multicast)
+            {
+                return registers[FloodUnicast];
+            }
+            return registers[frame.Take(6).All(x => x == 0xff) ? FloodBroadcast : FloodMulticast];
+        }
+
+        // Words 0-2 hold the MAC address, last two bytes first
+        private static bool IsAddress(ushort[] entry, byte[] frame)
+        {
+            return Enumerable.Range(0, 3).All(i => entry[i] == ((frame[4 - 2 * i] << 8) | frame[5 - 2 * i]));
+        }
+
+        // L2 entries are found by MAC address (method 0) or by index (method 1).
+        // Word 4 is a port mask for multicast and has the port in bits 8-10 for unicast;
+        // word 5 bit 5 marks a static entry.  Layout inferred from the entries for the
+        // switch's own address (port 7) and for 01:00:5e:7f:ff:fa.
+        private void AccessL2(int method, bool write)
+        {
+            var words = registers.Skip(TableWriteData).Take(TableWords).ToArray();
+            var index = (int)registers[TableAddress];
+            if(method != 1 || write)
+            {
+                index = l2Entries.Where(x => x.Value.Take(3).SequenceEqual(words.Take(3))).Select(x => x.Key).DefaultIfEmpty(-1).First();
+            }
+            if(write)
+            {
+                if(index < 0 && l2Entries.Count >= L2Size)
+                {
+                    this.Log(LogLevel.Warning, "L2 table is full, entry dropped");
+                    registers[TableStatus] = 0;
+                    return;
+                }
+                if(index < 0)
+                {
+                    index = Enumerable.Range(0, L2Size).First(i => !l2Entries.ContainsKey(i));
+                }
+                l2Entries[index] = words;
+                if((words[5] & 0x20) == 0)
+                {
+                    l2Entries.Remove(index);
+                }
+                registers[TableStatus] = (ushort)(L2Hit | index);
+                return;
+            }
+            if(method > 1)
+            {
+                this.Log(LogLevel.Debug, "L2 table read method {0} is not modelled", method);
+                index = -1;
+            }
+            var found = l2Entries.TryGetValue(index, out var entry);
+            registers[TableStatus] = found ? (ushort)(L2Hit | index) : (ushort)0;
+            Array.Copy(entry ?? new ushort[TableWords], 0, registers, TableReadData, TableWords);
+        }
 
         // Indirect PHY access: 0x2000 | phy << 5 | register
         private void AccessPhy(bool write)
@@ -459,15 +758,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             else
             {
-                registers[PhyReadData] = phy[p, r];
+                registers[PhyReadData] = ReadPhy(p, r);
             }
         }
 
         // The firmware also reads PHY registers directly at 0x2000 | phy << 5 | register
         private static bool IsPhyRegister(ushort address) => address >= 0x2000 && address < 0x2000 + PhyCount * 0x20;
 
-        // Tables: 1 = ACL rules, 2 = ACL actions, 3 = 4K VLANs, 4 = L2.
-        // The L2 table is indexed only; hash lookup by MAC address is not modelled.
+        // Tables: 1 = ACL rules, 2 = ACL actions, 3 = 4K VLANs
         private void AccessTable(int table, bool write)
         {
             var key = (table << 16) | registers[TableAddress];
@@ -493,7 +791,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly ushort[,] phy = new ushort[PhyCount, 32];
         private readonly HashSet<ushort> seen = new HashSet<ushort>();
 
-        private const int PhyCount = 5, TableWords = 10;
+        private readonly Dictionary<int, ushort[]> l2Entries = new Dictionary<int, ushort[]>();
+        private readonly Network.RTL8367N_Port[] ports;
+        private readonly RTL8367N_Acl acl;
+
+        private const int PhyCount = 5, TableWords = 10, CpuPort = 7, L2Table = 4, L2Size = 2048, L2Hit = 0x1000;
+        private const int FloodUnicast = 0x0890, FloodMulticast = 0x0891, FloodBroadcast = 0x0892, PortIsolation = 0x08a2;
+        private const int CpuControl = 0x121a, ChipReset = 0x1322, ClockSelect = 0x1336, PortStatus = 0x1352, TableStatus = 0x0502;
+        private const ushort PortUp1000Full = 0x0096;   // negotiated, link, full duplex, 1000 Mbit/s
         private const int TableControl = 0x0500, TableAddress = 0x0501, TableWriteData = 0x0510, TableReadData = 0x0520;
         private const ushort PhyControl = 0x1f00, PhyStatus = 0x1f01, PhyAddress = 0x1f02, PhyWriteData = 0x1f03, PhyReadData = 0x1f04;
     }
