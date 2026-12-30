@@ -3,6 +3,7 @@
 $flash?=@flash.bin
 
 include $ORIGIN/Mcs51.cs
+include $ORIGIN/BCM53128_Switch.cs
 include $ORIGIN/BCM53128.cs
 
 using sysbus

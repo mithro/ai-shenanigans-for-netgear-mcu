@@ -208,7 +208,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             case 0x61: case 0x62: case 0x63: case 0x64: case 0x65:      // flash copy arguments
             case 0x66: case 0x67: case 0x68: case 0x69: case 0x6a: case 0x6b:
             case 0x82: case 0x83: case 0x85: case 0x86: case 0x87:      // block engine arguments
-            case 0x88: case 0x89: case 0x8c: case 0x8d:
+            case 0x88: case 0x89: case 0x8c: case 0x8d: case 0x8e: case 0x8f:
                 break;
             default:
                 Report(0x300 | address, $"write of XDATA ff{address:x2} = {value:x2}");
@@ -567,8 +567,68 @@ namespace Antmicro.Renode.Peripherals.CPU
             {
                 calls.Enqueue(x);
             }
-            return RunCallbacks(calls, then);
+            return RunCallbacks(calls, () => ReceivePacket(then));
         });
+
+        // Passes one frame to the receive handlers, highest priority first
+        private bool ReceivePacket(Func<bool> then)
+        {
+            if(rxBuffers.Count == 0 || rxHandlers.Count == 0)
+            {
+                return then();
+            }
+            var frame = switchCore.TakeFrame(out var port);
+            if(frame == null || frame.Length > MaximumFrame)
+            {
+                return then();
+            }
+            var packet = rxBuffers.Dequeue();
+            rxBuffers.Enqueue(packet);      // handlers copy what they keep
+            Array.Clear(xdata, packet, PacketSize);
+            var start = (ushort)(packet + PacketSize);
+            frame.CopyTo(xdata, start);
+            xdata[packet] = 0x01;           // generic pointer to XDATA
+            WriteXdataWord(packet + 1, start);
+            WriteXdataWord(packet + PacketLength, (ushort)frame.Length);
+            WriteXdataWord(packet + PacketPort, (ushort)port);
+            var handlers = new Queue<RxHandler>(rxHandlers.OrderByDescending(x => x.Priority));
+            return RunHandlers(handlers, new GenericPointer { Type = 0x01, Address = packet }, then);
+        }
+
+        private bool RunHandlers(Queue<RxHandler> handlers, GenericPointer packet, Func<bool> then)
+        {
+            if(handlers.Count == 0)
+            {
+                return then();
+            }
+            var next = handlers.Dequeue();
+            next.Calls++;
+            PushPointer(next.Argument);
+            SetPointer(packet);
+            // They return 1 for a packet that is not theirs and 2 for one they have used
+            return CallFirmware(next.Function.Address, () => R(7) == NotMine ? RunHandlers(handlers, packet, then) : then());
+        }
+
+        private void WriteXdataWord(int address, ushort value)
+        {
+            xdata[address] = (byte)(value >> 8);
+            xdata[address + 1] = (byte)value;
+        }
+
+        private void PushPointer(GenericPointer p)
+        {
+            var sp = (ushort)(((ReadIram(0x22) << 8) | ReadIram(0x23)) - 3);
+            xdata[sp] = p.Type;
+            WriteXdataWord(sp + 1, p.Address);
+            WriteIram(0x22, (byte)(sp >> 8));
+            WriteIram(0x23, (byte)sp);
+        }
+
+        private uint ReadNumber(GenericPointer p, int offset, int length) =>
+            ReadPointer(p, offset, length).Aggregate(0u, (a, b) => (a << 8) | b);
+
+        private byte[] ReadPointer(GenericPointer p, int offset, int length) =>
+            Enumerable.Range(offset, length).Select(i => ReadPointer(p, i)).ToArray();
 
         private bool RunCallbacks(Queue<Callback> calls, Func<bool> then)
         {
@@ -597,7 +657,8 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         // Timers and tasks in use: function, argument, period in ms, calls so far
         public string RomTasks => string.Join("\n",
-            timers.Select(x => $"timer {x} every {x.Period} ticks").Concat(tasks.Select(x => $"task {x}")));
+            timers.Select(x => $"timer {x} every {x.Period} ticks").Concat(tasks.Select(x => $"task {x}"))
+                .Concat(rxHandlers.Select(x => $"receive {x}, priority {x.Priority:x2}")));
 
         private void ResetRom()
         {
@@ -698,6 +759,26 @@ namespace Antmicro.Renode.Peripherals.CPU
                 var function = PointerArgument;
                 rxHandlers.RemoveAll(x => x.Function.Address == function.Address);
                 return Succeed();
+            });
+            Rom(0xd47b, "send packet", () =>
+            {
+                var callback = PopPointer();
+                var packet = PointerArgument;
+                var frame = ReadPointer(new GenericPointer { Type = ReadPointer(packet, 0),
+                    Address = (ushort)ReadNumber(packet, 1, 2) }, 0, (int)ReadNumber(packet, PacketLength, 2));
+                if(ReadPointer(packet, PacketPorts2) != 0 && reported.Add(0x10000 | 0xd47b))
+                {
+                    this.Log(LogLevel.Warning, "Packet field {0:x2} is set: meaning not known, ignored", PacketPorts2);
+                }
+                switchCore.Transmit(frame, ReadPointer(packet, PacketPorts));
+                if(callback.Address == 0)
+                {
+                    return Succeed();
+                }
+                // The callback gets the packet and a status, and frees the packet
+                SetPointer(packet);
+                SetR(5, 0);
+                return CallFirmware(callback.Address, Succeed);
             });
             Rom(0xe085, "write PHY register", () =>
             {
@@ -822,6 +903,13 @@ namespace Antmicro.Renode.Peripherals.CPU
         // Slot of the firmware's own tick counter in the shared jump table
         private const ushort SlotGetTicks = 0x148;
         private const uint MicrosecondsPerTick = 1000;
+
+        // Packet structure, from the firmware's senders and receive handlers: pointer to the frame,
+        // length without checksum, port it came from, ports to send it to (0: the switch decides)
+        private const int PacketLength = 0x03, PacketPort = 0x0b, PacketPorts = 0x11, PacketPorts2 = 0x12;
+        private const int PacketSize = 0x32;    // what the firmware allocates for one
+        private const int MaximumFrame = 1522;
+        private const byte NotMine = 1;
 
         // Where firmware called by ROM code returns to.  Our choice: no entry is near it.
         private const ushort RomResume = 0xfff0;
@@ -970,123 +1058,5 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public long Size => Data.Length;
 
         public byte[] Data { get; } = new byte[0x10000];
-    }
-
-    // Switch registers, addressed by page and register as in Linux's b53 driver.
-    // On the system bus, byte n of a page is at page * 0x100 + n, low byte first.
-    public class BCM53128_Switch : IBytePeripheral, IKnownSize
-    {
-        public BCM53128_Switch()
-        {
-            Reset();
-        }
-
-        public void Reset()
-        {
-            Array.Clear(data, 0, data.Length);
-            Array.Clear(vlans, 0, vlans.Length);
-            seen.Clear();
-            ResetButtonPressed = resetButtonPressed;
-        }
-
-        // The firmware restores factory defaults after ten reads 200 ms apart with this bit clear
-        public bool ResetButtonPressed
-        {
-            get => resetButtonPressed;
-            set
-            {
-                resetButtonPressed = value;
-                data[0x0180] = (byte)((data[0x0180] & ~0x10) | (value ? 0 : 0x10));
-            }
-        }
-
-        public byte ReadByte(long offset) => data[offset];
-
-        public void WriteByte(long offset, byte value) => data[offset] = value;
-
-        public long Size => data.Length;
-
-        public byte ReadByte(int page, int register) => data[(page << 8) | register];
-
-        // Values are most significant byte first, the way the firmware keeps them
-        public byte[] Read(int page, int register, int length)
-        {
-            var result = new byte[length];
-            for(var i = 0; i < length; i++)
-            {
-                result[length - 1 - i] = data[(page << 8) | ((register + i) & 0xff)];
-            }
-            this.Log(seen.Add((page << 8) | register) ? LogLevel.Debug : LogLevel.Noisy, "Read page {0:x2} register {1:x2} = {2}", page, register, BitConverter.ToString(result));
-            return result;
-        }
-
-        public void Write(int page, int register, byte[] value)
-        {
-            this.Log(LogLevel.Debug, "Write page {0:x2} register {1:x2} = {2}", page, register, BitConverter.ToString(value));
-            for(var i = 0; i < value.Length; i++)
-            {
-                data[(page << 8) | ((register + i) & 0xff)] = value[value.Length - 1 - i];
-            }
-            Execute(page, register);
-        }
-
-        // Registers that start an operation.  Linux waits for these bits to clear.
-        private void Execute(int page, int register)
-        {
-            var offset = (page << 8) | register;
-            switch(offset)
-            {
-            case 0x0580:    // VLAN table: index at 81, entry at 83
-                if((data[offset] & 0x80) == 0)
-                {
-                    return;
-                }
-                var entry = (data[0x0581] | (data[0x0582] << 8)) & 0xfff;
-                switch(data[offset] & 3)
-                {
-                case 0: Array.Copy(data, 0x0583, vlans, entry * 4, 4); break;
-                case 1: Array.Copy(vlans, entry * 4, data, 0x0583, 4); break;
-                case 2: Array.Clear(vlans, 0, vlans.Length); break;
-                }
-                data[offset] &= 0x7f;
-                break;
-            case 0x0500:    // address table: no addresses are learned, so reads find nothing
-                if((data[offset] & 0x81) == 0x81)
-                {
-                    Array.Clear(data, 0x0510, 0x40);
-                }
-                data[offset] &= 0x7f;
-                break;
-            case 0x0550:    // address table search: ends at once
-                data[offset] = 0;
-                break;
-            case 0x0088:    // age out addresses
-                data[offset] &= 0x7f;
-                break;
-            }
-        }
-
-        // PHY registers are 16 bits wide, at page 10 + port, register 2 * n (Linux b53)
-        public ushort ReadPhy(int port, int register)
-        {
-            var offset = ((0x10 + port) << 8) | (register * 2);
-            return (ushort)(data[offset] | (data[offset + 1] << 8));
-        }
-
-        public void WritePhy(int port, int register, ushort value)
-        {
-            this.Log(LogLevel.Debug, "Write PHY {0} register {1:x2} = {2:x4}", port, register, value);
-            var offset = ((0x10 + port) << 8) | (register * 2);
-            data[offset] = (byte)value;
-            data[offset + 1] = (byte)(value >> 8);
-        }
-
-        // Page 01 register 00: one bit per port
-        public bool HasLink(int port) => ((data[0x0100] | (data[0x0101] << 8)) >> port & 1) != 0;
-
-        private readonly byte[] data = new byte[0x10000];
-        private bool resetButtonPressed;
-        private readonly byte[] vlans = new byte[4 * 4096];
-        private readonly HashSet<int> seen = new HashSet<int>();
     }
 }
