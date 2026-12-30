@@ -35,9 +35,13 @@ static void write_pair(uint16_t address, uint16_t value)
     reg_write(address + 1, value >> 8);
 }
 
-// Bit 15 of the ring address means towards the switch
-static void dma_copy(__xdata uint8_t *data, uint16_t ring_address, uint8_t words)
+// Bit 15 of the ring address means towards the switch.  Returns 0 if the chip does not
+// finish.
+static uint8_t dma_copy(__xdata uint8_t *data, uint16_t ring_address, uint8_t words)
 {
+    static __xdata uint8_t is_reported;
+    uint16_t tries = 0;
+
     DMA_XDATA_L = (uint16_t)data & 0xff;
     DMA_XDATA_H = (uint16_t)data >> 8;
     DMA_RING_L = ring_address & 0xff;
@@ -45,12 +49,24 @@ static void dma_copy(__xdata uint8_t *data, uint16_t ring_address, uint8_t words
     DMA_WORDS = words;
     while(DMA_WORDS != 0)
     {
+        if(--tries == 0)
+        {
+            if(!is_reported)
+            {
+                is_reported = 1;
+                put_text("\nPacket DMA does not finish\n");
+            }
+            timeouts++;
+            return 0;
+        }
     }
+    return 1;
 }
 
 void net_init(void)
 {
     uint8_t port;
+    uint16_t config;
 
     // Switching: every port may send to every other one and to the 8051.  Unknown
     // unicast frames go to the 8051 too, so its own address needs no table entry.
@@ -62,13 +78,16 @@ void net_init(void)
     reg_write(0x0890, USER_PORTS | CPU_PORT);
     reg_write(0x0891, USER_PORTS);
     reg_write(0x0892, USER_PORTS | CPU_PORT);
-    reg_write(0x0a00, 0x03ff);      // spanning tree: ports 0-4 forward
+    // Spanning tree: 2 bits per port, 3 = forwarding.  Ports 0-4 and 7, others stay as they are.
+    reg_write(0x0a00, reg_read(0x0a00) | 0xc3ff);
     reg_write(0x1219, CPU_PORT);
     reg_write(0x121a, 0x00ba);      // as Netgear's value 00bb, but without CPU tags
 
     // Packet DMA, in the order of Netgear's loader
-    reg_write(0x1322, 0x0020);
-    reg_write(0x1322, 0x0000);
+    // Bit 5 probably resets it.  Never write 1 to bit 0, which restarts the chip.
+    config = reg_read(0x1322) & ~0x0021;
+    reg_write(0x1322, config | 0x0020);
+    reg_write(0x1322, config);
     reg_write(0x1a0f, 0);           // no interrupt, this firmware polls
     write_pair(0x1a46, RX_LAST);
     write_pair(0x1a44, TX_LAST);
@@ -123,9 +142,11 @@ static void reply(uint16_t length)
     packet[2] = packet[3] = packet[4] = packet[5] = 0;
     packet[6] = length >> 8;
     packet[7] = length & 0xff;
-    dma_copy(packet, 0x8000 | (read_pair(0x1a52) << 3), words);
-    reg_write(0x1a0d, 1);
-    frames_sent++;
+    if(dma_copy(packet, 0x8000 | (read_pair(0x1a52) << 3), words))
+    {
+        reg_write(0x1a0d, 1);
+        frames_sent++;
+    }
 }
 
 static void handle_arp(void)
@@ -175,6 +196,7 @@ static void handle_ping(uint16_t frame_length)
 
     if((IP[0] >> 4) != 4 || header < 20 || length < header + 8 || length > frame_length - 14
         || (IP[6] & 0x3f) != 0 || IP[7] != 0        // a fragment
+        || IP[12] >= 224            // sent by a multicast or broadcast address
         || IP[9] != 1 || !is_equal(IP + 16, ip_address, 4)
         || header_sum(header) != 0xffff || icmp[0] != 8 || icmp[1] != 0)
     {
@@ -203,6 +225,11 @@ static void handle_ping(uint16_t frame_length)
 
 static void handle_frame(uint16_t length)
 {
+    // Never answer to a multicast or broadcast address
+    if((FRAME[6] & 1) != 0)
+    {
+        return;
+    }
     if(FRAME[12] == 0x08 && FRAME[13] == 0x06 && length >= 42)
     {
         handle_arp();
@@ -223,15 +250,16 @@ void net_poll(void)
         return;
     }
     slot = read_pair(0x1a50);
-    dma_copy(packet, slot << 3, 1);
+    is_good = dma_copy(packet, slot << 3, 1);
     length = ((uint16_t)packet[6] << 8) | packet[7];
-    is_good = (packet[1] & 1) == 0 && length <= MAX_FRAME;
+    // Long enough for an Ethernet header, and fits in the buffer
+    is_good = is_good && (packet[1] & 1) == 0 && length >= 14 && length <= MAX_FRAME;
     if(is_good)
     {
         // The chip wraps a transfer that crosses the end of the ring, but on the
         // related RTL837x not one that starts there
         slot = slot >= RX_LAST ? 0 : slot + 1;
-        dma_copy(FRAME, slot << 3, (length + 7) / 8);
+        is_good = dma_copy(FRAME, slot << 3, (length + 7) / 8);
     }
     reg_write(0x1a0c, 1);
     if(is_good)

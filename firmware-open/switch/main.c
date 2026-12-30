@@ -117,6 +117,8 @@ static void show_status(void)
     put_number(frames_received);
     put_text(", sent ");
     put_number(frames_sent);
+    put_text(", timeouts ");
+    put_number(timeouts);
     put_text("\n");
 }
 
@@ -237,7 +239,9 @@ static void poll_console(void)
 void main(void)
 {
     chip_init(1);
-    put_text("\nGS105PE open firmware\n");
+    put_text("\nGS105PE open firmware, build ");
+    put_text(build_id);
+    put_text("\n");
 
     ip_address[0] = 192;
     ip_address[1] = 168;
