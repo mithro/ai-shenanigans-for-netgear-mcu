@@ -39,5 +39,5 @@ host (a Raspberry Pi) that controls the switch chip over its management bus.
 
 - Nothing is flashed, changed or power cycled on a real switch without Tim's yes.
 - Behaviour that is inferred rather than documented is marked in the code and docs.
-- GitHub Actions is not set up here. Tests run locally with
+- Tests run on every pull request, and locally with
   `renode-test tests/gs105pe.robot` (about 45 seconds).
