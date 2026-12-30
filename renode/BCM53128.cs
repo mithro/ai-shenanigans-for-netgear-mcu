@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Logging;
@@ -37,10 +38,16 @@ namespace Antmicro.Renode.Peripherals.CPU
         public override void Reset()
         {
             base.Reset();
+            if(stoppedByModel)
+            {
+                stoppedByModel = false;
+                IsHalted = false;
+            }
+            ClockKhz = InitialClockKhz;
             flashData = null;
             spiState = SpiIdle;
             writeEnabled = false;
-            interruptStatus = 0;
+            Interlocked.Exchange(ref interruptStatus, 0);
             Array.Clear(control, 0, control.Length);
             reported.Clear();
             ResetRom();
@@ -49,9 +56,9 @@ namespace Antmicro.Renode.Peripherals.CPU
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         protected override byte FetchCode(ushort address)
         {
-            if(flashData == null)
+            if(flashData == null && !LoadCode())
             {
-                LoadCode();
+                return 0;
             }
             var bank = sfr[P1];
             // The common area is visible whatever the bank is: ROM code returns through it
@@ -92,10 +99,10 @@ namespace Antmicro.Renode.Peripherals.CPU
         // Inferred: bit 1 of SFR B9 is set once, right after the serial port is set up.
         // It is the only candidate in the firmware for the enable bit of interrupt 11.
         protected override ushort PendingChipInterrupt =>
-            (sfr[ENABLE2] & 0x02) != 0 && (interruptStatus & 0x04) != 0 ? (ushort)0x5b : (ushort)0;
+            (sfr[ENABLE2] & 0x02) != 0 && (Volatile.Read(ref interruptStatus) & 0x04) != 0 ? (ushort)0x5b : (ushort)0;
 
         // Nothing in this model raises interrupt 11, because the ROM stand-in fetches packets itself
-        public void RaiseInterrupt11() => interruptStatus |= 0x04;
+        public void RaiseInterrupt11() => Interlocked.Or(ref interruptStatus, 0x04);
 
         protected override byte ReadChipSfr(byte address)
         {
@@ -127,23 +134,33 @@ namespace Antmicro.Renode.Peripherals.CPU
         }
 
         // What the boot loader leaves behind: the common area and bank 0 in RAM
-        private void LoadCode()
+        private bool LoadCode()
         {
-            flashData = flash.ReadBytes(0, (int)flash.Size);
+            var contents = flash.ReadBytes(0, (int)flash.Size);
             Array.Clear(codeRam, 0, codeRam.Length);
             // Netgear's loader is not published.  Do its last step: find the image, whose
             // header has UMHD at 0E, and copy its first 64 KB block to RAM.
-            var start = Enumerable.Range(0, flashData.Length >> 16).Select(i => i << 16)
-                .Where(i => flashData.AsSpan(i + 0x0e, 4).SequenceEqual(ImageMagic)).DefaultIfEmpty(-1).First();
+            var start = Enumerable.Range(0, contents.Length >> 16).Select(i => i << 16)
+                .Where(i => contents.AsSpan(i + 0x0e, 4).SequenceEqual(ImageMagic)).DefaultIfEmpty(-1).First();
             if(start < 0)
             {
-                throw new InvalidOperationException("No GS108E firmware image in the flash");
+                this.Log(LogLevel.Error, "No GS108E firmware image in the flash: load one, then reset the machine");
+                Stop();
+                return false;
             }
+            flashData = contents;
             this.Log(LogLevel.Info, "Firmware image at flash {0:x6}", start);
             Array.Copy(flashData, start, codeRam, 0, 0x10000);
             commonEnd = InitialCommonEnd;
             secondBank = 0;
             codeEnd = 0;
+            return true;
+        }
+
+        private void Stop()
+        {
+            stoppedByModel = true;
+            HaltNow();
         }
 
         private byte ReadControl(byte address)
@@ -156,7 +173,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             case SPI_DATA:
                 return spiState == SpiReceive && spiReply.Count > 0 ? spiReply.Dequeue() : (byte)0xff;
             case INTERRUPT_STATUS:
-                return interruptStatus;
+                return (byte)Volatile.Read(ref interruptStatus);
             case COPY_START: case ENGINE_START:
                 return (byte)(control[address] & 0x7f);     // done at once
             case 0x8e: case 0x8f:
@@ -184,7 +201,7 @@ namespace Antmicro.Renode.Peripherals.CPU
                 SpiWrite(value);
                 break;
             case INTERRUPT_STATUS:
-                interruptStatus &= (byte)~value;
+                Interlocked.And(ref interruptStatus, ~value);
                 break;
             case COPY_START:
                 if((value & 0x80) != 0)
@@ -368,7 +385,8 @@ namespace Antmicro.Renode.Peripherals.CPU
         private int codeEnd;
         private int spiState;
         private bool writeEnabled;
-        private byte interruptStatus;
+        private int interruptStatus;     // set from other threads
+        private bool stoppedByModel;
         private readonly byte[] codeRam = new byte[0x20000];
         private readonly byte[] control = new byte[256];
         private readonly List<byte> spiBytes = new List<byte>();
@@ -381,6 +399,7 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         private static readonly byte[] ImageMagic = { (byte)'U', (byte)'M', (byte)'H', (byte)'D' };
         private const int InitialCommonEnd = 0x4000;
+        private const uint InitialClockKhz = 125000;    // until the firmware sets up the serial port
         private const byte RomBank = 0xff, ReservedOpcodeByte = 0xa5;
         private const byte P0 = 0x80, P1 = 0x90, SCON = 0x98, SBUF = 0x99, ENABLE2 = 0xb9;
         private const byte SPI_CONTROL = 0x00, SPI_DATA = 0x04, INTERRUPT_STATUS = 0x12;
@@ -406,13 +425,35 @@ namespace Antmicro.Renode.Peripherals.CPU
                 base.ReservedOpcode();
                 return;
             }
+            if(IsHalted)
+            {
+                SetPc(entry);
+                return;
+            }
+            stoppedByModel = false;
+            // A stopped entry can be tried again, so it must find its arguments where they were
+            var argumentsHigh = ReadIram(0x22);
+            var argumentsLow = ReadIram(0x23);
+            try
+            {
+                RunRomEntry(entry);
+            }
+            catch(RomStopException e)
+            {
+                WriteIram(0x22, argumentsHigh);
+                WriteIram(0x23, argumentsLow);
+                StopInRom(entry, e.Message);
+            }
+        }
+
+        private void RunRomEntry(ushort entry)
+        {
             bool finished;
             if(entry == RomResume)
             {
                 if(romFrames.Count == 0 || romFrames.Peek().StackPointer != sfr[SP])
                 {
-                    StopInRom(entry, "ROM code resumed with the wrong stack pointer");
-                    return;
+                    throw new RomStopException("ROM code resumed with the wrong stack pointer");
                 }
                 finished = romFrames.Pop().Continue();
             }
@@ -425,8 +466,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             }
             else
             {
-                StopInRom(entry, $"ROM entry {entry:x4} has no stand-in");
-                return;
+                throw new RomStopException($"ROM entry {entry:x4} has no stand-in");
             }
             if(finished)
             {
@@ -437,12 +477,8 @@ namespace Antmicro.Renode.Peripherals.CPU
         private void StopInRom(ushort entry, string reason)
         {
             SetPc(entry);
-            if(!romStopped)
-            {
-                romStopped = true;
-                this.Log(LogLevel.Error, "{0}; called from {1}; {2}", reason, RomCaller(), DumpState());
-            }
-            IsHalted = true;
+            this.Log(LogLevel.Error, "{0}; called from {1}; {2}", reason, RomCaller(), DumpState());
+            Stop();
         }
 
         // At a ROM entry the stack holds the caller's address, then what the bank switch pushed
@@ -451,7 +487,8 @@ namespace Antmicro.Renode.Peripherals.CPU
             var sp = sfr[SP];
             var restore = (ReadIram(sp) << 8) | ReadIram(sp - 1);
             var caller = ((ReadIram(sp - 2) << 8) | ReadIram(sp - 3)) - 3;
-            while(restore < commonEnd && (codeRam[restore] == 0x80 || codeRam[restore] == 0x02))   // SJMP, LJMP
+            // The jumps may go round in circles if this is not a bank switch
+            for(var i = 0; i < 4 && restore < commonEnd && (codeRam[restore] == 0x80 || codeRam[restore] == 0x02); i++)   // SJMP, LJMP
             {
                 restore = codeRam[restore] == 0x02 ? (codeRam[restore + 1] << 8) | codeRam[restore + 2]
                     : restore + 2 + (sbyte)codeRam[restore + 1];
@@ -518,7 +555,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             case 0x00: return ReadIram(address);
             case 0x01: return ReadXdata(address);
             case 0xff: return FetchCode(address);
-            default: throw new InvalidOperationException($"generic pointer of type {p.Type:x2}");
+            default: throw new RomStopException($"Read through a generic pointer of unknown type {p.Type:x2}");
             }
         }
 
@@ -529,7 +566,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             {
             case 0x00: WriteIram(address, value); break;
             case 0x01: WriteXdata(address, value); break;
-            default: throw new InvalidOperationException($"write through a generic pointer of type {p.Type:x2}");
+            default: throw new RomStopException($"Write through a generic pointer of type {p.Type:x2}");
             }
         }
 
@@ -549,8 +586,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         {
             if(!SkipUnknownRom)
             {
-                StopInRom(address, $"ROM entry {address:x4} ({name}): effect unknown");
-                return false;
+                throw new RomStopException($"ROM entry {address:x4} ({name}): effect unknown");
             }
             if(reported.Add(0x10000 | address))
             {
@@ -617,14 +653,14 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         private void WriteXdataWord(int address, ushort value)
         {
-            xdata[address] = (byte)(value >> 8);
-            xdata[address + 1] = (byte)value;
+            WriteXdata((ushort)address, (byte)(value >> 8));
+            WriteXdata((ushort)(address + 1), (byte)value);
         }
 
         private void PushPointer(GenericPointer p)
         {
             var sp = (ushort)(((ReadIram(0x22) << 8) | ReadIram(0x23)) - 3);
-            xdata[sp] = p.Type;
+            WriteXdata(sp, p.Type);
             WriteXdataWord(sp + 1, p.Address);
             WriteIram(0x22, (byte)(sp >> 8));
             WriteIram(0x23, (byte)sp);
@@ -676,7 +712,6 @@ namespace Antmicro.Renode.Peripherals.CPU
             rxBuffers.Clear();
             romFrames.Clear();
             romCalls.Clear();
-            romStopped = false;
             phyUsers = 0;
         }
 
@@ -785,7 +820,12 @@ namespace Antmicro.Renode.Peripherals.CPU
             Rom(0xcab1, "main loop", RunForever);
             Rom(0xe378, "add receive buffer", () =>
             {
-                rxBuffers.Enqueue(PointerArgument.Address);
+                var buffer = PointerArgument;
+                if(buffer.Type != 0x01 || buffer.Address + PacketSize + MaximumFrame > 0xff00)
+                {
+                    throw new RomStopException($"ROM entry e378: no room for a frame at {buffer.Type:x2}{buffer.Address:x4}");
+                }
+                rxBuffers.Enqueue(buffer.Address);
                 return Succeed();
             });
             Rom(0xa138, "add receive handler", () =>
@@ -920,12 +960,11 @@ namespace Antmicro.Renode.Peripherals.CPU
             {
                 var source = PopPointer();
                 var operation = PopArgument(1);
-                var value = ReadPointer(source, 0);
                 if(operation > 1)
                 {
-                    StopInRom(0xcf3c, $"ROM entry cf3c: operation {operation} not known");
-                    return false;
+                    throw new RomStopException($"ROM entry cf3c: operation {operation} not known");
                 }
+                var value = ReadPointer(source, 0);
                 WritePointer(PointerArgument, 0, operation == 0 ? value : (byte)(ReadPointer(PointerArgument, 0) | value));
                 return Succeed();
             });
@@ -939,7 +978,6 @@ namespace Antmicro.Renode.Peripherals.CPU
         private readonly List<Callback> commands = new List<Callback>();
         private readonly List<RxHandler> rxHandlers = new List<RxHandler>();
         private readonly Queue<ushort> rxBuffers = new Queue<ushort>();
-        private bool romStopped;
         private int phyUsers;
 
         // Slot of the firmware's own tick counter in the shared jump table
@@ -958,6 +996,14 @@ namespace Antmicro.Renode.Peripherals.CPU
         private const byte SP = 0x81, PSW = 0xd0;
         private const int PortCount = 8;
         private const int BadParameter = 0xfc;      // what the firmware's own functions return for it
+
+        // Ends a ROM entry that cannot do its work.  The CPU then stops at that entry.
+        private class RomStopException : Exception
+        {
+            public RomStopException(string message) : base(message)
+            {
+            }
+        }
 
         private class RomEntry
         {

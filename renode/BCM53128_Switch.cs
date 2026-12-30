@@ -32,9 +32,20 @@ namespace Antmicro.Renode.Peripherals.Network
             {
                 Array.Resize(ref data, 60);
             }
-            if(!EthernetFrame.TryCreateEthernetFrame(data, false, out var frame))
+            EthernetFrame frame;
+            try
             {
-                this.Log(LogLevel.Warning, "Could not send a frame of {0} bytes", data.Length);
+                if(!EthernetFrame.TryCreateEthernetFrame(data, false, out frame))
+                {
+                    this.Log(LogLevel.Warning, "Could not send a frame of {0} bytes", data.Length);
+                    return;
+                }
+            }
+            catch(Exception e)
+            {
+                // Renode's packet library throws, for example, for a wrong IP header length.  An
+                // exception here would end Renode, because this runs on the CPU's thread.
+                this.Log(LogLevel.Warning, "Could not send a frame of {0} bytes: {1}", data.Length, e.Message);
                 return;
             }
             FrameReady?.Invoke(frame);
@@ -82,8 +93,14 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         {
             Array.Clear(data, 0, data.Length);
             Array.Clear(vlans, 0, vlans.Length);
-            addresses.Clear();
-            waiting.Clear();
+            lock(addresses)
+            {
+                addresses.Clear();
+            }
+            lock(waiting)
+            {
+                waiting.Clear();
+            }
             seen.Clear();
             ResetButtonPressed = resetButtonPressed;
         }
@@ -172,6 +189,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         // PHY registers are 16 bits wide, at page 10 + port, register 2 * n (Linux b53)
         public ushort ReadPhy(int port, int register)
         {
+            if(!IsPhyRegister(port, register, "read"))
+            {
+                return 0xffff;
+            }
             switch(register)
             {
             case 0x01:      // IEEE 802.3 status: abilities, and link with negotiation done
@@ -185,10 +206,24 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public void WritePhy(int port, int register, ushort value)
         {
+            if(!IsPhyRegister(port, register, "write"))
+            {
+                return;
+            }
             this.Log(LogLevel.Debug, "Write PHY {0} register {1:x2} = {2:x4}", port, register, value);
             var offset = ((0x10 + port) << 8) | (register * 2);
             data[offset] = (byte)value;
             data[offset + 1] = (byte)(value >> 8);
+        }
+
+        private bool IsPhyRegister(int port, int register, string access)
+        {
+            if(port < ports.Length && register < 0x20)
+            {
+                return true;
+            }
+            this.Log(LogLevel.Warning, "Ignored {0} of PHY {1} register {2:x}: there is no such register", access, port, register);
+            return false;
         }
 
         private readonly byte[] data = new byte[0x10000];
