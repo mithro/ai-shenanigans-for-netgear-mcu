@@ -15,4 +15,4 @@ python3 tools/mkflash.py firmware/GS105PE/GS105PE_V1.5.0.4/GS105PE_loader_V1.4.0
 renode -e '$flash=@flash.bin; include @renode/gs105pe.resc; showAnalyzer uart; start'
 ```
 
-Tests: `renode-test tests/gs105pe.robot`
+Tests: `renode-test tests/mcs51.robot tests/gs105pe.robot` (8051 core, then firmware boots)
