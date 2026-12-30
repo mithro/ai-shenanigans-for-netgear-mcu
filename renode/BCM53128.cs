@@ -94,6 +94,9 @@ namespace Antmicro.Renode.Peripherals.CPU
         protected override ushort PendingChipInterrupt =>
             (sfr[ENABLE2] & 0x02) != 0 && (interruptStatus & 0x04) != 0 ? (ushort)0x5b : (ushort)0;
 
+        // Nothing in this model raises interrupt 11, because the ROM stand-in fetches packets itself
+        public void RaiseInterrupt11() => interruptStatus |= 0x04;
+
         protected override byte ReadChipSfr(byte address)
         {
             switch(address)

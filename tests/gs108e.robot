@@ -123,3 +123,26 @@ V3 Should Talk To The Network
 V2 Should Talk To The Network
     # This version has no web server
     Check Network       ${V2}  GS108Ev2  1.00.12  8
+
+V3 Should Keep Its Settings
+    Boot Firmware       ${V3}
+    Wait For Line On Uart  Some of current saved settings are invalid
+    Wait For Line On Uart  System IP
+    Execute Command     pause
+    Execute Command     emulation RunFor "3"
+    Execute Command     machine Reset
+    Execute Command     cpu SkipUnknownRom true
+    Start Emulation
+    Wait For Line On Uart  GS108Ev3 Firmware
+    # Printed next only if the settings in the flash are valid
+    ${line}=            Wait For Next Line On Uart
+    ${line}=            Wait For Line On Uart  System IP|invalid  treatAsRegex=true
+    Should Start With   ${line.Line}  System IP
+
+V3 Should Take Interrupt 11
+    # Its handler checks the status bit at FF12, then calls a ROM entry that has no stand-in
+    Boot Firmware       ${V3}
+    Create Log Tester   2
+    Wait For Line On Uart  System IP
+    Execute Command     cpu RaiseInterrupt11
+    Wait For Log Entry  ROM entry fca5 has no stand-in; called from common:4cc4  keep=true
