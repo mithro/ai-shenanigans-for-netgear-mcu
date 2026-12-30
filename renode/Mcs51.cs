@@ -251,6 +251,12 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         protected virtual void WriteChipSfr(byte address, byte value) => sfr[address] = value;
 
+        // Opcode A5, which the 8051 leaves undefined.  Chips and models may give it a meaning.
+        protected virtual void ReservedOpcode() => this.Log(LogLevel.Error, "Undefined opcode a5 at {0:x6}", CodeAddress - 1);
+
+        // Vector of a pending chip specific interrupt, or 0.  Served at low priority after the standard ones.
+        protected virtual ushort PendingChipInterrupt => 0;
+
         // Upper address byte for MOVX @Ri
         protected virtual byte MovxPage => 0;
 
@@ -408,7 +414,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             case 0x9: Subtract(Operand(lo)); break;
             case 0xa:
                 if(lo == 4) { Multiply(); break; }
-                if(lo == 5) { this.Log(LogLevel.Error, "Undefined opcode a5 at {0:x6}", CodeAddress - 1); break; }
+                if(lo == 5) { ReservedOpcode(); break; }
                 iram[OperandAddress(lo)] = ReadDirect(Fetch());
                 break;
             case 0xb:
@@ -683,6 +689,13 @@ namespace Antmicro.Renode.Peripherals.CPU
                     activePriorities |= (byte)(level == 1 ? 2 : 1);
                     return;
                 }
+            }
+            if(activePriorities == 0 && PendingChipInterrupt != 0)
+            {
+                var vector = PendingChipInterrupt;
+                PushPc();
+                pc = vector;
+                activePriorities |= 1;
             }
         }
 
