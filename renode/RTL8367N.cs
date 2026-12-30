@@ -467,7 +467,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Network.RTL8367N_Port port4, Network.RTL8367N_Port port5)
         {
             ports = new [] { port1, port2, port3, port4, port5 };
-            forwarding = new RTL8367N_Forwarding(registers, tables, () => this.GetMachine().ElapsedVirtualTime.TimeElapsed.TotalSeconds + skippedSeconds, LinkUp);
+            forwarding = new RTL8367N_Forwarding(sync, registers, tables, () => this.GetMachine().ElapsedVirtualTime.TimeElapsed.TotalSeconds + skippedSeconds, LinkUp);
             Nic = new RTL8367N_Nic { Transmitted = SendFromCpu };
             for(var i = 0; i < ports.Length; i++)
             {
@@ -480,22 +480,25 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         public void Reset()
         {
-            Array.Clear(registers, 0, registers.Length);
-            Array.Clear(phy, 0, phy.Length);
-            seen.Clear();
-            tables.Clear();
-            forwarding.Reset();
-            Nic.Reset();
-            registers[ClockSelect] = 0x40;  // inferred: 62.5 MHz, as after the loader has run
-            for(var p = 0; p < PhyCount; p++)
+            lock(sync)
             {
-                phy[p, 0] = 0x1140;
-                phy[p, 1] = 0x7949;     // link bits are added on reading
-                phy[p, 2] = 0x001c;     // Realtek
-                phy[p, 3] = 0xc980;
-                phy[p, 4] = 0x01e1;
-                phy[p, 9] = 0x0200;
+                Array.Clear(registers, 0, registers.Length);
+                Array.Clear(phy, 0, phy.Length);
+                seen.Clear();
+                tables.Clear();
+                forwarding.Reset();
+                registers[ClockSelect] = 0x40;  // inferred: 62.5 MHz, as after the loader has run
+                for(var p = 0; p < PhyCount; p++)
+                {
+                    phy[p, 0] = 0x1140;
+                    phy[p, 1] = 0x7949;     // link bits are added on reading
+                    phy[p, 2] = 0x001c;     // Realtek
+                    phy[p, 3] = 0xc980;
+                    phy[p, 4] = 0x01e1;
+                    phy[p, 9] = 0x0200;
+                }
             }
+            Nic.Reset();
         }
 
         public ushort Read(ushort address, uint pc)
@@ -563,7 +566,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 }
                 else
                 {
-                    AccessTable(value & 7, (value & 8) != 0);
+                    lock(sync)
+                    {
+                        AccessTable(value & 7, (value & 8) != 0);
+                    }
                 }
             }
             else if(address == MibAddress)
@@ -769,6 +775,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
+        private readonly object sync = new object();    // for tables and forwarding; never held while frames are sent
         private readonly Dictionary<int, ushort[]> tables = new Dictionary<int, ushort[]>();
         private readonly ushort[] registers = new ushort[0x10000];
         private readonly ushort[,] phy = new ushort[PhyCount, 32];

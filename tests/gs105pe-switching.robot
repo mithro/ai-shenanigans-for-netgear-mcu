@@ -48,11 +48,17 @@ Check Two VLANs
     Frame Should Reach  3  broadcast  1  vlan=10
     Frame Should Reach  3  broadcast  2  vlan=20
     Frame Should Reach  3  1  1  vlan=10/5
+    # The priority of a tag survives, also when VLAN 0 says to use the VLAN of the port
+    Frame Should Reach  1  broadcast  3:10/5  vlan=10/5
+    Frame Should Reach  1  broadcast  3:10/5  vlan=0/5
     # Unknown VLANs, and VLANs that the port is not in, are dropped at the entrance
     Frame Should Reach  3  broadcast  vlan=30
     Frame Should Reach  1  broadcast  vlan=20
     # Untagged frames of port 3 are in VLAN 1, which ports 1 and 2 have left
     Frame Should Reach  3  broadcast
+    # Nothing was learned from a dropped frame: address 9 is still unknown in VLAN 20
+    Frame Should Reach  1  broadcast  vlan=20  source=9
+    Frame Should Reach  3  9  2  vlan=20
 
 Counters Should Be
     [Arguments]         ${port}  ${received}  ${sent}
@@ -70,6 +76,10 @@ Check Counters
     Frame Should Reach  1  2  2  size=1200
     Counters Should Be  1  ${one}[0] + 2208  ${one}[1] + 904
     Counters Should Be  2  ${two}[0] + 904  ${two}[1] + 2208
+    # More than 16 bits
+    Burst Should Be Limited  1  2  2  0  count=70
+    Counters Should Be  1  ${one}[0] + 72208  ${one}[1] + 904
+    Counters Should Be  2  ${two}[0] + 904  ${two}[1] + 72208
     # The button "Clear Counters"
     Submit              /portStatistics.cgi  clearCounters=1
     Counters Should Be  1  0  0
@@ -84,6 +94,8 @@ Check Mirroring
     Frame Should Reach  2  1  1  3
     Frame Should Reach  3  2  2
     Frame Should Reach  2  3  3
+    # nor does it get back what it sent itself
+    Frame Should Reach  3  1  1
 
 Port Becomes
     [Arguments]         ${port}  @{state}
@@ -101,6 +113,9 @@ Should Learn Addresses
     # Host 2 moves to port 3
     Frame Should Reach  3  broadcast  1  2  source=2
     Frame Should Reach  1  2  3
+    # A multicast address is no sender, so nothing is learned from it
+    Frame Should Reach  1  broadcast  2  3  source=03:00:00:00:00:07
+    Frame Should Reach  2  03:00:00:00:00:07  1  3
 
 Should Learn Addresses On V1.4.0.2
     Boot And Log In     V1.4.0.2
@@ -109,6 +124,10 @@ Should Learn Addresses On V1.4.0.2
 Should Forget Silent Addresses
     # The firmware sets the ageing time: 7 steps of about 52 seconds
     Boot And Log In
+    Frame Should Reach  2  broadcast  1  3
+    Execute Command     sysbus.switchCore SkipAgeingTime 200
+    Frame Should Reach  1  2  2
+    # Host 2 speaks, which starts its time again
     Frame Should Reach  2  broadcast  1  3
     Execute Command     sysbus.switchCore SkipAgeingTime 200
     Frame Should Reach  1  2  2
@@ -151,6 +170,13 @@ Should Learn Addresses For Each VLAN
     Frame Should Reach  2  broadcast  3:20/0  source=9
     Frame Should Reach  3  9  1  vlan=10
     Frame Should Reach  3  9  2  vlan=20
+    # With 802.1Q the firmware adds its own address to the table as static, on port 7.
+    # Port 3 is untagged in VLAN 1 and pretends to have that address.
+    ${before}=          L2 Entry  ${MAC}  1
+    Should Be Equal     ${before}  ${{[0x3456, 0x0012, 0x0200, 0x2001, 0x7f00, 0x0020]}}
+    Frame Should Reach  3  broadcast  source=${MAC}
+    ${after}=           L2 Entry  ${MAC}  1
+    Should Be Equal     ${after}  ${before}
 
 Should Count Traffic
     Boot And Log In
@@ -168,6 +194,36 @@ Should Mirror A Port
     Check Mirroring
     Submit              /mirror.cgi  mirroring=1 select=3 hiddenMem=10000
     Frame Should Reach  1  2  2
+
+Should Mirror Sent Frames With Their Tag
+    Boot And Log In
+    Connect Hosts       4
+    Set Up Two VLANs
+    Submit              /mirror.cgi  mirroring=0 select=4 hiddenMem=00100
+    Frame Should Reach  1  broadcast  3:10/0  4:10/0
+
+Should Forget Everything On A Chip Reset
+    Boot And Log In
+    Check Learning
+    Frame Should Reach  2  1  1  size=1500
+    Submit Web Form     ${SWITCH_IP}  ${MAC}  /device_reboot.cgi  CBox=on
+    ${client}=          Serve Address  ${SWITCH_IP}
+    Should Be Equal     ${client}  ${MAC}
+    Resolve Switch
+    Log In              ${SWITCH_IP}  ${MAC}  ${PASSWORD}
+    # Host 2 has sent nothing since
+    ${counters}=        Read Statistics  ${SWITCH_IP}  ${MAC}  2
+    Should Be Equal As Integers  ${counters}[0]  0
+    Frame Should Reach  1  2  2  3
+
+Should Give LLDP Frames To The 8051 Only
+    Boot And Log In
+    LLDP Should Reach No Host  2
+    # The firmware reads them: when a neighbour on port 5 offers power, it repeats the offer
+    Offer Power         20
+    Switch Should Accept Power  20
+    # The neighbour bridge group addresses without a setting are forwarded
+    Frame Should Reach  2  01:80:c2:00:00:21  1  3
 
 Should Disable A Port
     Boot And Log In
@@ -200,6 +256,8 @@ Should Notice A Pulled Cable
     Check Learning
     Execute Command     sysbus.port2 Unplugged true
     Port Becomes        2  Down
+    # The addresses of other ports stay
+    Frame Should Reach  3  1  1
     # The address went with the link, so this is flooded
     Frame Should Reach  1  2  3
     Execute Command     sysbus.port2 Unplugged false
@@ -218,6 +276,9 @@ Should Limit The Rate Of A Port
     Submit              /rateLimit.cgi  port1=checked IngressRate=1 EgressRate=3
     Burst Should Be Limited  1  2  2  0
     Burst Should Be Limited  2  1  1  1024
+    # Each port has its own allowance
+    Submit              /rateLimit.cgi  port1=checked port2=checked IngressRate=1 EgressRate=2
+    Burst Should Be Limited  3  broadcast  1 2  512
 
 Should Limit Storms
     Boot And Log In

@@ -15,8 +15,8 @@ using Antmicro.Renode.Logging;
 
 namespace Antmicro.Renode.Peripherals.Miscellaneous
 {
-    // Ports 0-4 are the RJ45 ports, 7 is the 8051.  The lock protects the tables; the methods
-    // return the frames to send, so that the caller sends them without holding it.
+    // Ports 0-4 are the RJ45 ports, 7 is the 8051.  The lock, shared with the owner, protects the
+    // tables; the methods return the frames to send, so that the caller sends them without holding it.
     public class RTL8367N_Forwarding : IEmulationElement
     {
         public class Output
@@ -26,8 +26,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             public bool Trapped;
         }
 
-        public RTL8367N_Forwarding(ushort[] registers, Dictionary<int, ushort[]> tables, Func<double> seconds, Func<int, bool> linkUp)
+        public RTL8367N_Forwarding(object sync, ushort[] registers, Dictionary<int, ushort[]> tables, Func<double> seconds, Func<int, bool> linkUp)
         {
+            this.sync = sync;
             this.registers = registers;
             this.seconds = seconds;
             this.linkUp = linkUp;
@@ -86,7 +87,13 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 {
                     return outputs;
                 }
-                if(IsAdmitted(port, frame, vlan))
+                var isAdmitted = IsAdmitted(port, frame, vlan);
+                if(IsReserved(frame, out var control))
+                {
+                    ReceiveReserved(outputs, port, frame, vlan, control, isAdmitted);
+                    return outputs;
+                }
+                if(isAdmitted)
                 {
                     var state = State(port, vlan.FilteringId);
                     if(state >= Learning)
@@ -108,6 +115,68 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 Mirror(outputs, port, frame);
                 return outputs;
             }
+        }
+
+        // 01:80:c2:00:00:00 to 2f have a control register each, some of them shared
+        private bool IsReserved(byte[] frame, out int control)
+        {
+            control = 0;
+            var last = frame[5];
+            if(frame[0] != 0x01 || frame[1] != 0x80 || frame[2] != 0xc2 || frame[3] != 0 || frame[4] != 0 || last > 0x2f)
+            {
+                return false;
+            }
+            var register = last >= 0x22 ? 0x22
+                : last == 0x19 || last >= 0x1b && last <= 0x1f || last >= 0x13 && last <= 0x17 ? 0x13
+                : last == 0x0f || last >= 0x09 && last <= 0x0c || last >= 0x04 && last <= 0x07 ? 0x04
+                : last;
+            control = registers[ReservedMulticast + register];
+            return true;
+        }
+
+        // Inferred: this comes before the ACL, traps work in every port state, and no source address is
+        // learned from trapped or dropped frames.  Trap priority and the storm filter bit are not modelled.
+        private void ReceiveReserved(List<Output> outputs, int port, byte[] frame, Vlan vlan, int control, bool isAdmitted)
+        {
+            var operation = (ReservedOperation)((control >> 7) & 3);
+            var isTrap = operation == ReservedOperation.Trap;
+            var ignoresVlan = (control & 2) != 0;
+            var mask = 0;
+            if(isTrap)
+            {
+                mask = 1 << CpuPort;
+            }
+            else if(operation != ReservedOperation.Drop && (isAdmitted || ignoresVlan))
+            {
+                var state = State(port, vlan.FilteringId);
+                if(state >= Learning)
+                {
+                    l2.Learn(frame, vlan.Scope, vlan.FilteringId, port, seconds());
+                }
+                mask = state == Forwarding ? Lookup(frame, vlan) & ForwardingPorts(vlan.FilteringId) : 0;
+                if(operation == ReservedOperation.ForwardExceptCpu)
+                {
+                    mask &= ~(1 << CpuPort);
+                }
+            }
+            if((control & 1) == 0)
+            {
+                mask &= registers[PortIsolation + port];
+            }
+            if(!ignoresVlan)
+            {
+                mask &= isAdmitted ? vlan.Members : 0;
+            }
+            Emit(outputs, mask & ~(1 << port), frame, vlan, isTrap, (control & 4) != 0);
+            Mirror(outputs, port, frame);
+        }
+
+        private enum ReservedOperation
+        {
+            Forward = 0,
+            Trap = 1,
+            Drop = 2,
+            ForwardExceptCpu = 3,
         }
 
         // A frame from the 8051, with or without the 8-byte tag of tag_rtl8_4.c
@@ -197,13 +266,13 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         }
 
         // The monitor port gets what source ports receive, as it came in, and what they send, as it goes out.
-        // Inferred: it gets a frame only once, and also frames that go nowhere else.
+        // Inferred: it gets a frame only once, never one that it sent itself, and also frames that go nowhere else.
         private void Mirror(List<Output> outputs, int from, byte[] frame)
         {
             var control = registers[MirrorControl];
             var sources = registers[MirrorSources];
             var monitor = (control >> 4) & 7;
-            if(monitor >= UserPorts || !linkUp(monitor) || outputs.Any(x => x.Port == monitor))
+            if(monitor >= UserPorts || monitor == from || !linkUp(monitor) || outputs.Any(x => x.Port == monitor))
             {
                 return;
             }
@@ -343,7 +412,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private static bool IsTagged(byte[] frame) => frame.Length >= 18 && frame[12] == 0x81 && frame[13] == 0x00;
 
-        private readonly object sync = new object();
+        private readonly object sync;
         private readonly ushort[] registers;
         private readonly Dictionary<int, ushort[]> tables;
         private readonly Func<double> seconds;
@@ -355,7 +424,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
 
         private const int PortCount = 8, UserPorts = 5, CpuPort = 7, Learning = 2, Forwarding = 3;
         private const int FloodUnicast = 0x0890, FloodMulticast = 0x0891, FloodBroadcast = 0x0892, PortIsolation = 0x08a2;
-        private const int PortSettings = 0x000e, PortStates = 0x0a00;
+        private const int ReservedMulticast = 0x0800, PortSettings = 0x000e, PortStates = 0x0a00;
         private const int VlanTable = 3, LearnByVlan = 0x4000, PortVlan = 0x0700, MemberConfigurations = 0x0728;
         private const int VlanControl = 0x07a8, IngressFilter = 0x07a9, AcceptedFrames = 0x07aa;
         private const int MirrorControl = 0x121c, MirrorReceived = 0x0200, MirrorSent = 0x0400, MirrorSources = 0x12fb;

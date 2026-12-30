@@ -83,38 +83,90 @@ class switching_hosts:
         logger.info(f"host {host} to {to}, VLAN {vlan}: received by {received}")
         assert received == sorted(expected), f"frame from {host} to {to} (VLAN {vlan}) reached {received}, not {sorted(expected)}"
 
+    def send_lldp(self, host):
+        """Send an LLDP frame that announces chassis, port and lifetime of the host."""
+        address = self.host_address(host)
+        tlvs = [(1, b"\x04" + address), (2, b"\x03" + address), (3, struct.pack(">H", 120)), (0, b"")]
+        body = b"".join(struct.pack(">H", kind << 9 | len(value)) + value for kind, value in tlvs)
+        data = bytes.fromhex("0180c200000e") + address + b"\x88\xcc" + body
+        data = data.ljust(60, b"\0")
+        BuiltIn().run_keyword("Send Frame", data.hex(), f"testerId={self.testers[int(host)]}")
+        return data[:12], data[12:]
+
+    def lldp_should_reach_no_host(self, host):
+        received = self._collect(self.send_lldp(host))
+        assert not received, f"LLDP frame from {host} reached {received}"
+
+    def offer_power(self, watts):
+        """The peer announces by LLDP that it supplies this much power over the cable (IEEE 802.3at)."""
+        value = bytes.fromhex("00120f 02 07 01 05 11 0064") + struct.pack(">H", int(watts) * 10)
+        body = bytes.fromhex("0207040200000001 05 0403020105 06020078") + struct.pack(">H", 127 << 9 | len(value)) + value
+        self.peer.send(bytes.fromhex("0180c200000e"), 0x88CC, body + b"\0\0")
+
+    def switch_should_accept_power(self, watts):
+        """Wait until the switch's own LLDP frames on the peer's port name this as the allocated power."""
+
+        def accept(frame):
+            place = frame.body.find(bytes.fromhex("fe0c00120f02"))
+            return frame.type == 0x88CC and place >= 0 and frame.body[place + 12 : place + 14] == struct.pack(">H", int(watts) * 10)
+
+        self.peer.receive(accept, 5, f"LLDP frame with {watts} W")
+
     # Bursts
 
-    @staticmethod
-    def simulated_time():
-        """Simulated seconds since the start."""
-        text = BuiltIn().run_keyword("Execute Command", "machine ElapsedVirtualTime")
-        hours, minutes, seconds = re.search(r"(\d+):(\d+):([\d.]+)", text).groups()
-        return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    def burst_should_be_limited(self, host, to, receivers, kbits, count=40):
+        """Send frames of 1000 bytes at two moments, 0.1 simulated seconds apart, and check what every receiver gets.
 
-    def burst_should_be_limited(self, host, to, receiver, kbits, count=100, size=996):
-        """Send a burst and check that the receiver gets as much as the rate allows, or everything if kbits is 0.
-
-        The model lets 16000 bytes through before the limit works.
+        The model lets 16000 bytes through before a limit works, and then what the rate allows
+        in 0.1 seconds.  Sending while the simulation is paused makes this independent of the
+        speed of the computer.  With a rate of 0, everything has to arrive.
         """
         self.number += 1
-        body = struct.pack(">HI", ETHERTYPE, 0xC0DE0000 + self.number).ljust(int(size) - 12, b"\x5a")
+        body = struct.pack(">HI", ETHERTYPE, 0xC0DE0000 + self.number).ljust(984, b"\x5a")
         data = (self.address(to) + self.host_address(host) + body).hex()
-        start = self.simulated_time()
-        for _ in range(int(count)):
-            BuiltIn().run_keyword("Send Frame", data, f"testerId={self.testers[int(host)]}")
-        elapsed = self.simulated_time() - start
-        got = 0
-        while True:
-            try:
-                packet = BuiltIn().run_keyword("Wait For Outgoing Packet", "0.05", f"testerId={self.testers[int(receiver)]}")
-            except Exception:
-                break
-            got += body[:6] in packet["Bytes"]
-        allowed = min(int(count), (16000 + float(kbits) * 125 * elapsed) / (int(size) + 4)) if float(kbits) else int(count)
-        logger.info(f"{got} of {count} frames in {elapsed} s, allowed {allowed}")
-        assert abs(got - allowed) <= (3 if float(kbits) else 0), f"{got} of {count} frames in {elapsed} s, not {allowed}"
-        assert allowed < 0.8 * int(count) or not float(kbits), "the burst is too short to see the limit"
+        run = BuiltIn().run_keyword
+        run("Execute Command", "pause")
+        for _ in range(2):
+            for _ in range(int(count) // 2):
+                run("Send Frame", data, f"testerId={self.testers[int(host)]}")
+            run("Execute Command", 'emulation RunFor "0.1"')
+        run("Start Emulation")
+        rate = float(kbits) * 125
+        # The second half finds what 0.1 seconds have added to the empty bucket
+        allowed = 16 + rate * 0.1 / 1000 if rate else int(count)
+        assert allowed < 0.8 * int(count) or not rate, "the burst is too short to see the limit"
+        for receiver in receivers.split():
+            got = 0
+            while True:
+                try:
+                    packet = run("Wait For Outgoing Packet", "0.05", f"testerId={self.testers[int(receiver)]}")
+                except Exception:
+                    break
+                got += body[:6] in packet["Bytes"]
+            logger.info(f"port {receiver}: {got} of {count} frames, allowed {allowed}")
+            assert abs(got - allowed) <= (1.5 if rate else 0), f"port {receiver} got {got} of {count} frames, not {allowed}"
+
+    # Chip tables
+
+    def l2_entry(self, mac, vlan):
+        """Read an L2 entry of a VLAN the way the firmware does and return its 6 words, or none.
+
+        The simulation is paused, so that this does not get between the firmware's own accesses.
+        """
+        data = self.address(mac)
+        key = [data[4] << 8 | data[5], data[2] << 8 | data[3], data[0] << 8 | data[1], 0x2000 | int(vlan)]
+        command = lambda text: BuiltIn().run_keyword("Execute Command", f"sysbus.switchCore {text}")
+        BuiltIn().run_keyword("Execute Command", "pause")
+        saved = [int(command(f"GetRegister {0x510 + i}"), 0) for i in range(4)]
+        for i, word in enumerate(key):
+            command(f"SetRegister {0x510 + i} {word}")
+        command("Write 0x0500 0x0004 0")
+        found = int(command("GetRegister 0x0502"), 0) & 0x1000
+        words = [int(command(f"GetRegister {0x520 + i}"), 0) for i in range(6)]
+        for i, word in enumerate(saved):
+            command(f"SetRegister {0x510 + i} {word}")
+        BuiltIn().run_keyword("Start Emulation")
+        return words if found else []
 
     # Settings pages
 

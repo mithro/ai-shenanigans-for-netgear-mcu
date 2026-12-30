@@ -260,6 +260,26 @@ ports that each port may send to into 0x08a2-0x08a6 (F, P).
 With 802.1Q on, the firmware sends its own frames with a VLAN tag and without a CPU tag, so
 the chip has to remove the tag for untagged ports (F).
 
+**Reserved multicast.** Registers 0x0800-0x0822 decide about frames to 01:80:c2:00:00:00 to 2f (P):
+
+| Bits | Meaning | Source |
+|---|---|---|
+| 7-8 | 0 forward, 1 give to the 8051 only, 2 drop, 3 forward but not to the 8051 | P |
+| 0, 1 | Ignore port isolation, ignore VLANs | P |
+| 2 | Keep the VLAN tag as it is | P |
+| 3-5 | Priority of the frames for the 8051, one setting for all (not modelled) | P |
+| 6 | Called "discard storm filter"; what it does is not known (not modelled) | P |
+
+The register number is 0x0800 plus the last address byte, except that 05-07, 09-0c and 0f share
+0x0804, 14-17, 19 and 1b-1f share 0x0813, and 23-2f share 0x0822 (P). The firmware writes 0x0083 to
+0x080e, so LLDP frames go to the 8051 only, and 0 to 0x0800 (F). When a neighbour on
+port 5, the powered port, offers power by LLDP, the firmware repeats the offered
+value in its own LLDP frames (F, seen with V1.6.0.17). Only the setting of 0x080e has been
+seen to matter in a test; the operations 2 and 3 rest on the public source.
+
+Not known, and assumed in the simulation: the order of this and the ACL (this comes first), that such frames
+reach the 8051 in every port state and count for the storm limits, and that no address is learned from them (I).
+
 **Statistics.** Writing 0x1004 selects 4 words of counters, which appear in 0x1000-0x1003. Each
 port has 124 words; bytes received start at 0, checksum errors at 4, bytes sent at 60 (F, P).
 "Clear Counters" sets bits 2 to 7 of 0x1005 one after the other, one for each of the ports
@@ -326,7 +346,9 @@ Seen with V1.6.0.17, not checked with the others:
   lookup. So is that ACL copies and traps ignore VLANs.
 - Frames over a rate limit are dropped after a burst of 16000 bytes. The real burst size is not
   known, and the real chip may queue frames or send pause frames instead.
-- A mirrored frame reaches the monitor port only once, even if both directions apply (I).
+- A mirrored frame reaches the monitor port only once, even if both directions apply, and the
+  monitor port never gets back a frame that it sent, because a switch does not normally return a
+  frame to the port it came from (I).
 - Not modelled: loop detection, IGMP snooping, blocking of unknown multicast, priorities and queues, flow control,
   priority tags, frames with checksum errors (their counter stays 0).
 - Addresses age by simulated time. `sysbus.switchCore SkipAgeingTime 200` moves only that clock.
