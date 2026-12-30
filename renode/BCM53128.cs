@@ -228,7 +228,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             }
         }
 
-        // Block engine: A0 copies, 80 fills, C0 adds up 16-bit big endian words
+        // Block engine: A0 copies, 80 fills, C0 makes an Internet checksum
         private void RunEngine(byte command)
         {
             var source = (control[0x82] << 8) | control[0x83];
@@ -249,14 +249,17 @@ namespace Antmicro.Renode.Peripherals.CPU
                 }
                 break;
             case 0xc0:
-                var sum = (control[0x8c] << 8) | control[0x8d];
+                // FF8C-FF8F: 32-bit start value.  FF8E-FF8F: result, inverted: the firmware inverts
+                // it back to continue a sum, and only then do the IP checksums come out right.
+                var sum = ((control[0x8c] << 8) | control[0x8d]) + ((control[0x8e] << 8) | control[0x8f]);
                 for(var i = 0; i < length; i++)
                 {
                     sum += ReadXdata((ushort)(source + i)) << ((i & 1) == 0 ? 8 : 0);
                     sum = (sum & 0xffff) + (sum >> 16);
                 }
-                control[0x8e] = (byte)(sum >> 8);
-                control[0x8f] = (byte)sum;
+                sum = (sum & 0xffff) + (sum >> 16);
+                control[0x8e] = (byte)~(sum >> 8);
+                control[0x8f] = (byte)~sum;
                 break;
             default:
                 this.Log(LogLevel.Error, "Unknown block engine command {0:x2} at {1:x6}", command, CodeAddress);
