@@ -1,8 +1,9 @@
 # Accessing the MAC Address Table on the Netgear GS105PE
 
-> **Correction:** this document assumes the GS105PE uses a Broadcom chip. Its firmware shows a
-> Realtek RTL8367N/B, so the Broadcom-specific approaches below (ROM CLI, b53, ARL registers) do
-> not apply to it. See `docs/gs105pe-hardware.md`.
+> **Correction:** this document assumes a Broadcom chip. The GS105PE firmware shows a Realtek
+> RTL8367N/B, so the Broadcom-specific approaches below (ROM CLI, b53, ARL registers) do not
+> apply to it. See [the hardware notes](docs/gs105pe-hardware.md) and
+> [the firmware comparison](firmware-comparison-gs105pe-vs-gs108e.md).
 
 ## The Problem
 
