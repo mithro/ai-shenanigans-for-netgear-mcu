@@ -149,19 +149,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
         }
 
-        public void AccessL2(int method, bool write, int port)
+        public void AccessL2(int method, bool write)
         {
             lock(sync)
             {
-                l2.Access(method, write, port, seconds());
-            }
-        }
-
-        public void FlushL2(int ports)
-        {
-            lock(sync)
-            {
-                l2.Flush(ports);
+                l2.Access(method, write, seconds());
             }
         }
 
@@ -178,18 +170,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             lock(sync)
             {
                 mib.Control(value);
-            }
-        }
-
-        // For tests and scripts
-        public int L2Count
-        {
-            get
-            {
-                lock(sync)
-                {
-                    return l2.Count;
-                }
             }
         }
 

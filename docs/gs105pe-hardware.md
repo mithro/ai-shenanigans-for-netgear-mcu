@@ -5,7 +5,9 @@ of a real GS105Ev2 published in
 [libc0607/Realtek_switch_hacking](https://github.com/libc0607/Realtek_switch_hacking),
 **P** = public notes on related Realtek chips
 ([RTLPlayground](https://github.com/logicog/RTLPlayground), OpenWrt's
-`rtl8367b.c`, Linux's `rtl8365mb.c` and `tag_rtl8_4.c`), **I** = inferred. Nothing here has been measured on a GS105PE yet.
+`rtl8367b.c`, Linux's `rtl8365mb.c` and `tag_rtl8_4.c`, and Realtek's rtl8367b API in
+[the rt-n56u firmware sources](https://github.com/hanwckf/rt-n56u/tree/master/trunk/linux-3.4.x/drivers/net/rtl8367/api_8367b)),
+**I** = inferred. Nothing here has been measured on a GS105PE yet.
 
 ## Memory
 
@@ -184,6 +186,80 @@ the firmware leaves the IP, ICMP, TCP and UDP checksums at 0, so the chip must f
 them in. RTLPlayground says that flags of 7 enable "header and TCP checksum offloading" (P);
 for ICMP and UDP it is inferred (I). Whether the received length includes the Ethernet checksum is not known.
 
+## Switching
+
+What the firmware writes when a feature is set on its web pages, traced with V1.6.0.17.
+"F, P" means that the firmware writes the register as the public source describes it.
+Ports are numbered 0-4 here, and 7 is the 8051.
+
+**Tables.** Register 0x0500 starts an access: bits 0-2 table (1 ACL rules, 2 ACL actions,
+3 VLANs, 4 L2), bit 3 write, bits 4-6 how to find an L2 entry (F, P). The firmware only used
+method 0, find by address. "Next entry" reads were not seen, also not with IGMP
+snooping, and are not modelled.
+
+**Address learning.**
+
+| Register or field | Meaning | Source |
+|---|---|---|
+| L2 words 0-2 | MAC address, last two bytes first | F, P |
+| L2 word 3 | VLAN if bit 13 is set, else filtering ID | F, P |
+| L2 word 4 | Unicast: port in bits 8-10, filtering ID in 3-6, age in 11-13. Multicast: port mask | F, P |
+| L2 word 5 | Bit 5: static | F, P |
+| 0x0a30 | Bits 0-2 number of ageing steps, 8-9 speed, 5 keep addresses when a link goes down. The firmware writes 0x0107 | F, P |
+| 0x0a31 | Ports without ageing | P |
+| 0x0a20-27 | Most addresses that a port may learn. Never written, assumed to be 0x840 after reset | P, I |
+| 0x0890-92 | Ports that get unknown unicast, multicast and broadcast | F, P |
+| 0x0a00 + 2 * n | Port states of filtering ID n, 2 bits per port: 0 disabled, 1 blocking, 2 learning, 3 forwarding. The firmware writes 0x03ff; the 8051's port is assumed to forward | F, P, I |
+
+Ageing takes about 6 minutes with these settings: the public table of times gives 44, 59 and 65
+seconds per step for speeds 0, 2 and 3, and speed 1 is interpolated (I).
+
+**Port-based VLANs** do not use the VLAN table. The firmware leaves 0x07a8 at 0 and writes the
+ports that each port may send to into 0x08a2-0x08a6 (F, P).
+
+**802.1Q VLANs.**
+
+| Register or field | Meaning | Source |
+|---|---|---|
+| 0x07a8 | Bit 0: VLANs on | F, P |
+| VLAN word 0 | Members in the low byte, untagged ports in the high byte | F, P |
+| VLAN word 1 | Bits 0-3 filtering ID, 14 learn addresses for each VLAN. The firmware sets bit 14 | F, P |
+| 0x0700-03 | Per port, the number of a member configuration | F, P |
+| 0x0728 + 4 * n | Member configuration n; its fourth word is the VLAN ID (the PVID of its ports) | F, P |
+| 0x07a9 | Ports that drop frames of VLANs they are not in. The firmware writes 0x1f | F, P |
+| 0x07aa | Per port, 2 bits: 0 all frames, 1 tagged only, 2 untagged only. The firmware only writes 0 | P |
+| 0x000e + 0x20 * port | Bits 4-5: 0 tag by the untagged set, 1 and 3 keep the frame as it is, 2 priority tag. The firmware writes 0 with 802.1Q on | F, P |
+
+With 802.1Q on, the firmware sends its own frames with a VLAN tag and without a CPU tag, so
+the chip has to remove the tag for untagged ports (F).
+
+**Statistics.** Writing 0x1004 selects 4 words of counters, which appear in 0x1000-0x1003. Each
+port has 124 words; bytes received start at 0, checksum errors at 4, bytes sent at 60 (F, P).
+"Clear Counters" sets bits 2 to 7 of 0x1005 one after the other, one for each of the ports
+0-5 (F, P). Byte counts include the checksum (P).
+
+**Mirroring.** 0x121c: bits 4-6 monitor port, 9 mirror received frames, 10 mirror sent frames;
+0x12fb: source ports (F, P). The firmware sets both directions.
+
+**Port settings.** Disabling a port sets the power-down bit in PHY register 0. Fixed speeds
+are set there and in PHY registers 4 and 9 (F). 0x1352 + port is the status: bits 0-1 speed,
+2 full duplex, 4 link, 7 negotiated (P; the firmware's page works from the PHY registers).
+
+**Rates** count in 8 kbit/s, with 17 bits in two registers; all ones is "no limit" (F, P).
+
+| Register | Meaning | Source |
+|---|---|---|
+| 0x000f + 0x20 * port | Received from the port | F, P |
+| 0x038c + 2 * port | Sent to the port | F, P |
+| 0x0a40-43 | Ports with a limit for broadcast, multicast, unknown unicast, unknown multicast | F, P |
+| 0x0a44, 4c, 54, 5c up | Meter for each port and kind. Port p uses meters 12 + 4p to 15 + 4p | F, P |
+| 0x1400 + 2 * n | Rate of meter n | F, P |
+
+**Loop detection.** The firmware switches on the chip's own detection in 0x18e0 (0x400d), with
+the switch's MAC address in 0x18e8-ea and 2000 ms in 0x18e2 and 0x18e3 (F, P). In the simulation it then
+neither sends detection frames nor reads the result registers 0x18eb-0x18f1. The format of
+the chip's detection frames, and how the firmware learns of a loop, are not known.
+
 ## Network behaviour of the firmware
 
 Seen in the simulation with every version:
@@ -210,9 +286,17 @@ Seen with V1.6.0.17, not checked with the others:
 
 ## Limits of the simulation
 
-- A port has a link, always 1000 Mbit/s full duplex, while something is attached to it.
-- Switching is minimal: no VLANs, spanning tree, mirroring, address learning or
-  counters. L2 table reads for "next entry" are not modelled.
+- A port has a link while something is attached to it and its PHY is on. The other end can
+  do every speed. The speed is reported, but frames are not slowed down to it. Pull a cable
+  with `sysbus.port1 Unplugged true`.
+- The order of the checks on a frame is inferred: rate limit, storm limit, VLAN, port state, address
+  lookup. So is that ACL copies and traps ignore VLANs.
+- Frames over a rate limit are dropped after a burst of 16000 bytes. The real burst size is not
+  known, and the real chip may queue frames or send pause frames instead.
+- A mirrored frame reaches the monitor port only once, even if both directions apply (I).
+- Not modelled: loop detection, IGMP snooping, blocking of unknown multicast, priorities and queues, flow control,
+  priority tags, frames with checksum errors (their counter stays 0).
+- Addresses age by simulated time. `sysbus.switchCore SkipAgeingTime 200` moves only that clock.
 - Transmission takes no time.
 - A chip reset takes no time and does not take the links down. RAM is cleared; whether the
   real chip does that is not known.

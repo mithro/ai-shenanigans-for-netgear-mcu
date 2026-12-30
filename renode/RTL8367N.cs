@@ -553,7 +553,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             {
                 if((value & 7) == L2Table)
                 {
-                    forwarding.AccessL2((value >> 4) & 7, (value & 8) != 0, (value >> 8) & 7);
+                    forwarding.AccessL2((value >> 4) & 7, (value & 8) != 0);
                 }
                 else
                 {
@@ -567,10 +567,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             else if(address == MibControl)
             {
                 forwarding.ControlCounters(value);
-            }
-            else if(address == L2Flush)
-            {
-                forwarding.FlushL2(value & 0xff);
             }
             else if(IsPhyRegister(address))
             {
@@ -586,6 +582,10 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public ushort ReadWord(long offset)
         {
             var address = CheckRegister(offset);
+            if(address >= PortStatus && address < PortStatus + PhyCount)
+            {
+                return GetPortStatus(address - PortStatus);
+            }
             return IsPhyRegister(address) ? ReadPhy((address >> 5) & 0x1f, address & 0x1f) : registers[address];
         }
 
@@ -615,9 +615,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         public Action ChipResetRequested { get; set; }
 
         public RTL8367N_Nic Nic { get; }
-
-        // Number of L2 table entries, for tests and scripts
-        public int L2Count => forwarding.L2Count;
 
         // Moves only the clock that ages addresses: minutes of virtual time take too long to simulate in a test
         public void SkipAgeingTime(int seconds) => skippedSeconds += Math.Max(0, seconds);
@@ -775,7 +772,7 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly RTL8367N_Forwarding forwarding;
         private double skippedSeconds;
 
-        private const int PhyCount = 5, TableWords = 10, CpuPort = 7, L2Table = 4, L2Flush = 0x0a36, MibAddress = 0x1004, MibControl = 0x1005;
+        private const int PhyCount = 5, TableWords = 10, CpuPort = 7, L2Table = 4, MibAddress = 0x1004, MibControl = 0x1005;
         private const int CpuControl = 0x121a, ChipReset = 0x1322, ClockSelect = 0x1336, PortStatus = 0x1352;
         private const int PhyPowerDown = 0x0800;
         private const int TableControl = 0x0500, TableAddress = 0x0501, TableWriteData = 0x0510, TableReadData = 0x0520;

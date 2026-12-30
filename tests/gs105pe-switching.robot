@@ -89,6 +89,11 @@ Port Becomes
     [Arguments]         ${port}  @{state}
     Wait Until Keyword Succeeds  10  0.2  Port Should Be  ${SWITCH_IP}  ${MAC}  ${port}  @{state}
 
+Port Status Should Be
+    [Arguments]         ${port}  ${expected}
+    ${status}=          Execute Command  sysbus.switchCore GetRegister ${{0x1351 + int($port)}}
+    Should Be Equal As Integers  ${status}  ${expected}
+
 *** Test Cases ***
 Should Learn Addresses
     Boot And Log In
@@ -177,12 +182,17 @@ Should Disable A Port
     Frame Should Reach  2  broadcast  1  3
 
 Should Set The Speed Of A Port
+    # The page works from the PHY registers.  The chip's own port status has bits 0-1 = speed
+    # (0 = 10, 1 = 100, 2 = 1000 Mbit/s), 2 = full duplex, 4 = link, 7 = negotiated.
     Boot And Log In
-    Port Should Be      ${SWITCH_IP}  ${MAC}  2  Up  1000M
+    Port Becomes        2  Up  1000M
+    Port Status Should Be  2  0x96
     Submit              /status.cgi  port2=checked SPEED=6 FLOW_CONTROL=2 DESCRIPTION=
     Port Becomes        2  Up  100M
-    Submit              /status.cgi  port2=checked SPEED=4 FLOW_CONTROL=2 DESCRIPTION=
+    Port Status Should Be  2  0x15
+    Submit              /status.cgi  port2=checked SPEED=3 FLOW_CONTROL=2 DESCRIPTION=
     Port Becomes        2  Up  10M
+    Port Status Should Be  2  0x10
     Frame Should Reach  1  broadcast  2  3
 
 Should Notice A Pulled Cable

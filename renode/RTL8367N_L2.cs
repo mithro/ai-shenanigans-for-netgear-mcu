@@ -1,7 +1,7 @@
 //
 // Realtek RTL8367N L2 table: address learning, ageing, and the table accesses of the 8051.
 //
-// Entry layout, access methods and flush registers: Realtek's rtl8367b API as published in
+// Entry layout and registers: Realtek's rtl8367b API as published in
 // the rt-n56u firmware sources (rtl8367b_asicdrv_lut.c/.h, rtl8367b_reg.h).  The GS105PE
 // firmware uses access method 0 only and writes 0x0107 to the configuration register.
 //
@@ -92,8 +92,9 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Add(key, entry);
         }
 
-        // Method 0 finds an entry by address, 1 by index, 2 and up the next one from an index on
-        public void Access(int method, bool write, int port, double now)
+        // The firmware only finds entries by address (method 0).  The public sources also know
+        // methods for reading by index and for the next entry; those are not modelled.
+        public void Access(int method, bool write, double now)
         {
             RemoveExpired(now);
             var words = new ushort[WordCount];
@@ -103,21 +104,11 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 Write(words, now);
                 return;
             }
-            var start = registers[Address] & (Size - 1);
-            var found = -1;
-            switch(method)
+            if(method != 0)
             {
-            case 0:
-                found = index.TryGetValue(Key(words), out var i) ? i : -1;
-                break;
-            case 1:
-                found = entries.ContainsKey(start) ? start : -1;
-                break;
-            case 2: found = Next(start, x => true); break;
-            case 3: found = Next(start, x => !x.IsMulticast); break;
-            case 4: case 6: found = Next(start, x => x.IsMulticast); break;
-            case 7: found = Next(start, x => !x.IsMulticast && x.Port == port); break;
+                this.Log(LogLevel.Warning, "L2 table access method {0} is not modelled", method);
             }
+            var found = method == 0 && index.TryGetValue(Key(words), out var i) ? i : -1;
             registers[Status] = found < 0 ? (ushort)0 : (ushort)(Hit | found);
             var result = found < 0 ? new ushort[WordCount] : (ushort[])entries[found].Words.Clone();
             if(found >= 0 && !entries[found].IsMulticast && !entries[found].IsStatic)
@@ -127,16 +118,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             Array.Copy(result, 0, registers, ReadData, WordCount);
         }
 
-        // On a write of register 0x0a36: dynamic entries of the ports, or all of them (bit 2 of 0x0a38)
-        public void Flush(int ports)
-        {
-            var control = registers[FlushMode];
-            var id = registers[FlushId];
-            Remove(x => !x.IsMulticast && (ports & (1 << x.Port)) != 0 && (!x.IsStatic || (control & 4) != 0)
-                && ((control & 3) != 1 || x.Words[3] == Scope(true, id & 0xfff))
-                && ((control & 3) != 2 || ((x.Words[4] >> 3) & 0xf) == id >> 12));
-        }
-
         public void LinkDown(int port)
         {
             if((registers[Configuration] & KeepOnLinkDown) == 0)
@@ -144,8 +125,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
                 Remove(x => !x.IsMulticast && !x.IsStatic && x.Port == port);
             }
         }
-
-        public int Count => entries.Count;
 
         private static ushort UnicastWord(int port, int filteringId) => (ushort)((port << 8) | ((filteringId & 0xf) << 3));
 
@@ -176,13 +155,6 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
             }
             var place = Add(key, entry);
             registers[Status] = place < 0 ? (ushort)0 : (ushort)(Hit | place);
-        }
-
-        private int Next(int start, Func<Entry, bool> accept)
-        {
-            // Inferred: the search starts at the given index and wraps round
-            return entries.Where(x => accept(x.Value)).Select(x => x.Key)
-                .OrderBy(x => (x - start) & (Size - 1)).DefaultIfEmpty(-1).First();
         }
 
         private int Add(Tuple<ulong, ushort> key, Entry entry)
@@ -266,8 +238,8 @@ namespace Antmicro.Renode.Peripherals.Miscellaneous
         private readonly SortedSet<int> free = new SortedSet<int>();
 
         private const int WordCount = 10, Size = 2048, Static = 0x20, ByVlan = 0x2000, Hit = 0x1000;
-        private const int Address = 0x0501, Status = 0x0502, WriteData = 0x0510, ReadData = 0x0520;
+        private const int Status = 0x0502, WriteData = 0x0510, ReadData = 0x0520;
         private const int LearnLimit = 0x0a20, LearnLimitMax = 0x0840, Configuration = 0x0a30, KeepOnLinkDown = 0x20;
-        private const int AgeingOff = 0x0a31, FlushId = 0x0a37, FlushMode = 0x0a38;
+        private const int AgeingOff = 0x0a31;
     }
 }
