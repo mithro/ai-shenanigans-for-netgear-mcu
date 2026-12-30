@@ -34,7 +34,7 @@ There is no firmware for those here.
 | [firmware-comparison-gs105pe-vs-gs108e.md](firmware-comparison-gs105pe-vs-gs108e.md) | What the firmware files show: chips, file formats, features and security findings. Start here. |
 | [gs105pe.md](gs105pe.md) | Ways to read the MAC address table of a GS105PE. Assumes the wrong chip, see below. |
 | [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) | GS105PE memory map, flash layout, registers and packet handling, with sources. |
-| [docs/gs108e-hardware.md](docs/gs108e-hardware.md) | GS108Ev2 and GS108Ev3 memory banks, registers and mask ROM dependency. |
+| [docs/gs108e-hardware.md](docs/gs108e-hardware.md) | GS108Ev2 and GS108Ev3 memory banks, registers, mask ROM and Renode model. |
 | [renode/](renode/), [tests/](tests/), [tools/](tools/) | The simulation, its tests, a flash image builder and a small 8051 disassembler. |
 | [PLAN.md](PLAN.md) | What is done and what comes next. |
 | [resources.md](resources.md) | Links to teardowns, reverse engineering, datasheets, security advisories and tools. |
@@ -102,12 +102,16 @@ What works, for all 10 GS105PE versions:
 V1.6.0.17 is also checked to store its settings in the simulated flash. They are lost when you
 quit Renode, because nothing writes them back to `flash.bin`.
 
+The GS108Ev2 and GS108Ev3 firmware also starts and answers DHCP, ARP, ping and NSDP. It needs a
+ROM inside the Broadcom chip that is not available, so part of it is replaced by a stand-in
+that includes guesses: see [docs/gs108e-hardware.md](docs/gs108e-hardware.md#renode-model).
+
 What does not work yet:
 
 - Logging in and the pages behind the login have not been tested.
 - The switch does not restart when the firmware asks it to.
 - VLANs and MAC address learning are missing.
-- There is no model of the GS108Ev2 or GS108Ev3.
+- VLANs do not affect forwarding in the GS108E model either, and its web login is untested.
 
 The simulation has not been compared with a real switch.
 [docs/gs105pe-hardware.md](docs/gs105pe-hardware.md) says which parts are inferred.
