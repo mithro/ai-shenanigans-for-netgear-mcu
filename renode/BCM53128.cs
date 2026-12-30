@@ -445,6 +445,11 @@ namespace Antmicro.Renode.Peripherals.CPU
             var sp = sfr[SP];
             var restore = (ReadIram(sp) << 8) | ReadIram(sp - 1);
             var caller = ((ReadIram(sp - 2) << 8) | ReadIram(sp - 3)) - 3;
+            while(restore < commonEnd && (codeRam[restore] == 0x80 || codeRam[restore] == 0x02))   // SJMP, LJMP
+            {
+                restore = codeRam[restore] == 0x02 ? (codeRam[restore + 1] << 8) | codeRam[restore + 2]
+                    : restore + 2 + (sbyte)codeRam[restore + 1];
+            }
             // The restore entry is MOV 1F,#n / MOV P1,#bank / RET
             var bank = restore < commonEnd && codeRam[restore] == 0x75 && codeRam[restore + 4] == P1 ? codeRam[restore + 5] : 0;
             return caller < commonEnd ? $"common:{caller:x4}" : $"{bank:x}:{caller:x4}";
@@ -603,6 +608,7 @@ namespace Antmicro.Renode.Peripherals.CPU
             romFrames.Clear();
             romCalls.Clear();
             romStopped = false;
+            phyUsers = 0;
         }
 
         private void RegisterRomEntries()
@@ -705,9 +711,61 @@ namespace Antmicro.Renode.Peripherals.CPU
                 WritePointer(PointerArgument, 1, (byte)value);
                 return Succeed();
             });
+            // These two bracket groups of PHY accesses.  Nothing else uses the PHYs in this model,
+            // so there is nothing to keep out.
+            Rom(0xfa30, "begin PHY access", () =>
+            {
+                phyUsers++;
+                return true;
+            });
+            Rom(0xfc53, "end PHY access", () =>
+            {
+                if(--phyUsers < 0)
+                {
+                    phyUsers = 0;
+                    this.Log(LogLevel.Warning, "End of PHY access without a beginning, from {0}", RomCaller());
+                }
+                return true;
+            });
             Rom(0xf6d6, "read port link state", () =>
             {
                 WritePointer(PointerArgument, 0, switchCore.HasLink(R(5)) ? (byte)1 : (byte)0);
+                return Succeed();
+            });
+            // Port numbers.  The ROM's map from the numbers Netgear's code uses to the chip's ports
+            // is not visible in the firmware: one to one is an assumption.
+            Rom(0xf186, "user port to chip port (map assumed 1:1)", () =>
+            {
+                var port = PopPointer();
+                var number = (R(6) << 8) | R(7);
+                if(number >= PortCount)
+                {
+                    SetR(7, BadParameter);
+                    return true;
+                }
+                WritePointer(PointerArgument, 0, 0);
+                WritePointer(port, 0, (byte)number);
+                return Succeed();
+            });
+            Rom(0xf8f9, "chip port to user port (map assumed 1:1)", () =>
+            {
+                if(R(5) >= PortCount)
+                {
+                    SetR(7, BadParameter);
+                    return true;
+                }
+                WritePointer(PointerArgument, 0, 0);
+                WritePointer(PointerArgument, 1, R(5));
+                return Succeed();
+            });
+            Rom(0xf792, "user port bitmap to chip ports (map assumed 1:1)", () =>
+            {
+                WritePointer(PopPointer(), 0, ReadPointer(PointerArgument, 0));
+                return Succeed();
+            });
+            Rom(0xf9a0, "chip port bitmap to user ports (map assumed 1:1)", () =>
+            {
+                WritePointer(PointerArgument, 0, R(5));
                 return Succeed();
             });
             // Port bitmaps: one byte, bit n for port n
@@ -759,6 +817,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         private readonly List<RxHandler> rxHandlers = new List<RxHandler>();
         private readonly Queue<ushort> rxBuffers = new Queue<ushort>();
         private bool romStopped;
+        private int phyUsers;
 
         // Slot of the firmware's own tick counter in the shared jump table
         private const ushort SlotGetTicks = 0x148;
@@ -767,6 +826,8 @@ namespace Antmicro.Renode.Peripherals.CPU
         // Where firmware called by ROM code returns to.  Our choice: no entry is near it.
         private const ushort RomResume = 0xfff0;
         private const byte SP = 0x81, PSW = 0xd0;
+        private const int PortCount = 8;
+        private const int BadParameter = 0xfc;      // what the firmware's own functions return for it
 
         private class RomEntry
         {
