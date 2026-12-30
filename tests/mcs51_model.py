@@ -6,12 +6,20 @@ Mcs51.cs first, but took behaviour from the documents.  It favours being
 obviously right over speed.  One step() is one instruction, preceded by an
 interrupt entry if one is due, and followed by one instruction's worth of clocks.
 
-Where the documentation leaves a result open, the model picks one; these are
-agreements with Mcs51.cs, not checks of it:
+Agreements with Mcs51.cs, not checks of it.  Where the documentation leaves a result
+open, the model picks the same one:
   * DIV by zero leaves A and B alone;
   * timer mode 0 clears the unused top three bits of TLx when it counts;
   * timers count after the instruction, using the SFR values it left behind;
-  * timer 2 as baud rate generator does not count (a known gap in Mcs51.cs).
+  * writing 1 to ITx while the pin is held: IEx becomes what the instruction writes to it.
+    So MOV TCON,#01 clears IE0, but SETB IT0 reads IE0 = 1, writes it back, and an
+    interrupt follows.  The databook only says that software cannot write IE0 in level
+    mode.  A program on a real chip that does both with the pin held would settle it.
+Simplifications, where the documentation says or implies something else:
+  * every instruction takes 12 clocks, and entering an interrupt takes none;
+  * timer 2 as baud rate generator does not count;
+  * the serial request comes from outside the core, so a reset of the core alone leaves
+    it.  The databook clears SCON; the chip models reset their serial port as well.
 """
 
 SFR = dict(SP=0x81, DPL=0x82, DPH=0x83, TCON=0x88, TMOD=0x89, TL0=0x8A, TL1=0x8B, TH0=0x8C, TH1=0x8D,
@@ -77,10 +85,10 @@ class Model:
         self.code, self.xdata = code, xdata
         self.pins = [False, False]      # INT0, INT1: True = asserted (pin low)
         self.serial = False             # RI or TI
+        self.iram = bytearray(256)      # not changed by a reset
         self.reset()
 
     def reset(self):
-        self.iram = bytearray(256)
         self.sfr = bytearray(128)
         self.sfr[SP - 0x80] = 0x07
         self.sfr[CKCON - 0x80] = 0x01
@@ -200,6 +208,7 @@ class Model:
         self.in_service.append(-level)
         self.call(vector)
         self.entered = vector
+        self.entered_level = self.in_service[-1]
 
     def count(self, low, high, mode):
         """Add one to a timer 0/1 pair; True on overflow."""
@@ -440,8 +449,9 @@ class Model:
             self.put(ACC, a & 0xF0 | other & 0x0F)
         elif row == 0xD:
             rel = self.fetch()
-            store(load() - 1)
-            self.jump(rel, load() != 0)
+            value = load() - 1 & 0xFF
+            store(value)
+            self.jump(rel, value != 0)      # not read back: for DJNZ PSW the parity bit differs
         elif row == 0xE:
             self.put(ACC, load())
         elif row == 0xF:

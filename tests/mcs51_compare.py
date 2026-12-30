@@ -152,7 +152,7 @@ def check_random_cases(trace, seed, count):
                 break                       # the rest of this case would only repeat the difference
             seen[op] += 1
             if model.entered:
-                entered[model.entered, model.in_service[-1]] += 1
+                entered[model.entered, model.entered_level] += 1
                 nested += len(model.in_service) == 2
         pos += STEPS * RECORD
     if failures:
@@ -173,6 +173,7 @@ def check_random_cases(trace, seed, count):
 # sets TRx.  A handler that is not given is a lone RETI.
 #   (name, program, {vector: handler}, events, steps, expected)
 # Events are (step, what, value).  Expected keys: "pc", an SFR name, or an IRAM address.
+# An expected value may be (value, mask) if the documents leave some bits open.
 
 INT0_, INT1_, SERIAL_, RESET_ = 0, 1, 2, 3
 SELF = [0x80, 0xFE]                             # SJMP $
@@ -202,8 +203,10 @@ SCENARIOS = [
     # The program runs again after the reset and turns on edge mode and the interrupt
     ("reset: an old edge does not interrupt later", _mov(TCON, 0x01) + _mov(0x31, 0) * 4 + _mov(IE, 0x81) + SELF,
      {0x03: _count_at(0x30)}, [(1, INT0_, 1), (2, INT0_, 0), (3, RESET_, 0)], 20, {0x30: 0, "TCON": 0x01}),
-    ("reset: an input held since before is not a new edge", _mov(TCON, 0x01) + _mov(0x31, 0) * 4 + _mov(IE, 0x81) + SELF,
-     {0x03: _count_at(0x30)}, [(1, INT0_, 1), (3, RESET_, 0)], 20, {0x30: 0, "TCON": 0x01}),
+    # Not tested: what an input that is still held does when the program selects edge mode.  The
+    # documents do not say, see mcs51_model.py.
+    # Databook, "Reset": "The internal RAM is not affected".  INC 30 runs once before and once after.
+    ("reset keeps the internal RAM", [0x05, 0x30] + SELF, {}, [(3, RESET_, 0)], 6, {0x30: 2}),
 
     # External interrupts
     ("edge: one request per falling edge", _mov(TCON, 0x01) + _mov(IE, 0x81) + SELF, {0x03: _count_at(0x30)},
@@ -263,9 +266,9 @@ SCENARIOS = [
 
     # Timers.  TRx is set in the last instruction before SELF.
     ("timer 0 mode 0: 13 bits", _mov(TH0, 0xFF) + _mov(TL0, 0x1E) + _mov(TCON, 0x10) + SELF, {}, [], 4,
-     dict(TCON=0x30, TH0=0, TL0=0)),
+     dict(TCON=0x30, TH0=0, TL0=(0, 0x1F))),
     ("timer 0 mode 0: TL0 carries at 5 bits", _mov(TH0, 0x12) + _mov(TL0, 0x1F) + _mov(TCON, 0x10) + SELF, {}, [], 3,
-     dict(TCON=0x10, TH0=0x13, TL0=0)),
+     dict(TCON=0x10, TH0=0x13, TL0=(0, 0x1F))),
     ("timer 1 mode 1: 16 bits", _mov(TMOD, 0x10) + _mov(TH1, 0xFF) + _mov(TL1, 0xFE) + _mov(TCON, 0x40) + SELF, {}, [], 6,
      dict(TCON=0xC0, TH1=0, TL1=1)),
     ("timer 1 mode 2: reload", _mov(TMOD, 0x20) + _mov(TH1, 0xF0) + _mov(TL1, 0xFF) + _mov(TCON, 0x40) + SELF, {}, [], 6,
@@ -287,7 +290,17 @@ SCENARIOS = [
     ("timer 2: capture mode does not reload", _mov(RCAP2H, 0x12) + _mov(TH2, 0xFF) + _mov(TL2, 0xFF)
      + _mov(T2CON, 0x05) + SELF, {}, [], 6, dict(T2CON=0x85, TH2=0, TL2=2)),
 
+    # DA A, from Intel's description of the instruction
+    ("DA A: 56 + 67 + carry = 124", _mov(ACC, 0x56) + _mov(PSW, 0x80) + [0x34, 0x67, 0xD4] + SELF, {}, [], 4,
+     dict(ACC=0x24, PSW=0x84)),
+    ("DA A: the first step carries into the second", _mov(ACC, 0x9A) + [0xD4] + SELF, {}, [], 2, dict(ACC=0x00, PSW=0x80)),
+    ("DA A: a carry stays set", _mov(PSW, 0x80) + [0xD4] + SELF, {}, [], 2, dict(ACC=0x60, PSW=0x80)),
+    ("DA A: uses the auxiliary carry", _mov(ACC, 0x12) + _mov(PSW, 0x40) + [0xD4] + SELF, {}, [], 3,
+     dict(ACC=0x18, PSW=0x40)),
+
     # Instructions with an order that matters
+    ("DJNZ PSW: jumps on the result, not on the parity bit", _mov(PSW, 0x00) + _mov(ACC, 0x01) + [0xD5, PSW, 0xFD] + SELF,
+     {}, [], 3, dict(pc=0x109)),                  # reads 01 with the parity of ACC, writes 00
     ("PUSH SP stores the incremented SP", _mov(SP, 0x40) + [0xC0, SP] + SELF, {}, [], 2, {"SP": 0x41, 0x41: 0x41}),
     ("POP SP leaves the value popped", _mov(0x32, 0x20) + _mov(SP, 0x32) + [0xD0, SP] + SELF, {}, [], 3, dict(SP=0x20)),
     ("stack wraps from FF to 00", _mov(SP, 0xFE) + [0x12, 0x01, 0x10] + [0x00] * 10 + SELF, {}, [], 2,
@@ -320,6 +333,9 @@ def check_scenarios(directory):
             last = f.read()[(steps - 1) * RECORD :]
         got = {k: struct.unpack_from("<H", last)[0] if k == "pc" else last[6 + SFR[k] - 0x80] if isinstance(k, str)
                else last[6 + 128 + k] for k in expected}
+        masks = {k: v[1] if isinstance(v, tuple) else 0xFFFF for k, v in expected.items()}
+        expected = {k: v[0] if isinstance(v, tuple) else v for k, v in expected.items()}
+        got = {k: v & masks[k] for k, v in got.items()}
         wrong = [f"{k if isinstance(k, str) else f'IRAM {k:02x}'} is {got[k]:02x}, expected {expected[k]:02x}"
                  for k in expected if got[k] != expected[k]]
         if wrong:

@@ -26,19 +26,6 @@ namespace Antmicro.Renode.Peripherals.CPU
 
         public void SetPin(int number, bool asserted) => OnGPIO(number, asserted);
 
-        // Runs instructions on the calling thread and returns the host time in ms
-        public long Benchmark(ulong instructions)
-        {
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            while(instructions > 0)
-            {
-                var chunk = Math.Min(instructions, 100000);
-                ExecuteInstructions(chunk, out var executed);
-                instructions -= executed;
-            }
-            return watch.ElapsedMilliseconds;
-        }
-
         public void RunTrace(string input, string output)
         {
             using(var r = new BinaryReader(File.OpenRead(input)))
@@ -77,6 +64,10 @@ namespace Antmicro.Renode.Peripherals.CPU
             OnGPIO(1, false);
             SerialPending = false;
             Reset();
+            for(var i = 0; i < 256; i++)
+            {
+                WriteIram(i, 0);    // a reset does not
+            }
 
             var steps = r.ReadInt32();
             var pc = r.ReadUInt16();

@@ -38,7 +38,7 @@ namespace Antmicro.Renode.Peripherals.CPU
         // Also run by the constructor: Renode does not reset a new machine
         private void ResetCore()
         {
-            Array.Clear(iram, 0, iram.Length);
+            // The internal RAM keeps its contents, as the DW8051 databook and Intel's manual say
             Array.Clear(sfr, 0, sfr.Length);
             pc = 0;
             sfr[SP] = 7;
